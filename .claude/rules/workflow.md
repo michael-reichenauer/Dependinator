@@ -80,12 +80,10 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   Playwright's Chromium does not use it. 4 cores/16 GB alone was not enough either (Nov 19, VS
   Code with C# Dev Kit takes ~7 GB) until the host's memory growth was fixed (the e2e rules,
   "Memory of closed circuits"): a run now peaks at ~3 GB for the app.
-- A debug build of `Dependinator.Wasm` (`dotnet run --project src/Dependinator.Wasm`) stops on
-  its loading ring (Nov 29): the Development environment validates DI scopes, and the singleton
-  `ParserService` takes the scoped `HttpClient`. To look at the Wasm app or the VS Code webview
-  page in a browser, publish it in Release (`npm run prepare:wasm --prefix
-  ./src/Dependinator.VsCodeExt`) and serve the extension's `media/` folder statically; the
-  webview page needs a stub `acquireVsCodeApi` and the html from `webview.ts`.
+- To look at the VS Code webview page in a browser (Nov 29): publish the Wasm app in Release
+  (`npm run prepare:wasm --prefix ./src/Dependinator.VsCodeExt`), serve the extension's `media/`
+  folder statically, and load the html that `webview.ts` generates with a stub
+  `acquireVsCodeApi`.
 - `./scripts/watch` can die on hot reload (Roslyn `EmitHelpers.EmitDifference` exception) and
   leave Azurite/func holding ports 10000/7071. Check :5000 after edits.
 
