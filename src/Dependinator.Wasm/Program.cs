@@ -23,7 +23,13 @@ internal class Program
         var builder = WebAssemblyHostBuilder.CreateDefault(args);
         builder.RootComponents.Add<App>("#app");
         builder.RootComponents.Add<HeadOutlet>("head::after");
-        builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
+        // A singleton, not the template's scoped one: the singleton ParserService takes the browser
+        // source parser, which downloads the demo models with it. A debug build validates service
+        // lifetimes at start (the Development environment) and stopped there on its loading ring.
+        builder.Services.AddSingleton(_ => new HttpClient
+        {
+            BaseAddress = new Uri(builder.HostEnvironment.BaseAddress),
+        });
         builder.Services.AddDependinatorServices<Program>();
         builder.Services.AddDependinatorBrowserSourceParser();
         builder.Services.AddSingleton<IHostFileSystem, BrowserHostFileSystem>();
