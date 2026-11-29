@@ -80,6 +80,8 @@ function getHostInfo() {
     };
 }
 
+// The webview's own copy of Dependinator.Wasm's index.html: a stylesheet or loading markup
+// added there must be added here too.
 function getWebviewHtml(
     webview: vscode.Webview,
     extensionUri: vscode.Uri,
@@ -100,6 +102,8 @@ function getWebviewHtml(
     <title>Dependinator</title>
     <base href="./" />
     <link href="${baseUri}_content/MudBlazor/MudBlazor.min.css" rel="stylesheet" />
+    <!-- The styles of the loading ring below; without them it is a large black circle. -->
+    <link href="${baseUri}css/app.css" rel="stylesheet" />
     <link href="${baseUri}_content/Dependinator.UI/css/dependinator.css" rel="stylesheet" />
     <link href="${baseUri}Dependinator.Wasm.styles.css" rel="stylesheet" />
     <link rel="icon" type="image/png" href="${baseUri}favicon.png" />
