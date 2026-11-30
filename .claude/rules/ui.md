@@ -608,9 +608,17 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
   menu opens (as a tap's drift always did); the release ends it as usual, with the menu open.
   Refusing the menu while a node move is under way would make a long press on a selected node
   fail at the first drifted pixel.
-- The "+" link handle shows on touch through CSS `:hover`, which Safari sets on the touched
-  element and keeps until the next touch elsewhere. Closing a long press's menu is a touch
-  elsewhere (the full-screen catcher), so the handle may need a tap on the node afterwards.
+- The "+" link handle is revealed by CSS `:hover`, which Safari sets on a touched element after
+  a moment and keeps until the next touch elsewhere (as Michael's iPad behaved; not seen in a
+  cloud session), so before the long press menu a held finger showed it. The menu took that away (Michael, on the first test site): its full-screen
+  catcher comes up under the finger. So touch has its own hover for the handle, `initTouchHover`
+  (jsInterop.js): the node a finger last pressed gets a stylesheet rule naming its hover group
+  (as the line preview does, so it holds for tiles drawn anew), until a press elsewhere. A press
+  on the menu or its catcher (`data-keeps-touch-hover`) keeps it: the handle is under the open
+  menu's catcher, so closing the menu with a tap leaves it to drag. A mouse press or a real
+  mouse move ends it; not `pointerover`, which Chromium also sends for a resting mouse when the
+  menu comes up under it (it cleared the rule at once in the emulated run). The handle's quiet
+  colors are the canvas's `--linkhandle-fill` and `--linkhandle-line`, for both rules.
 - Tests: Chromium takes real touch events from the DevTools protocol
   (`Input.dispatchTouchEvent`, `LongPressTests`); Firefox and WebKit have no way to hold a
   finger down in Playwright, so those tests return early there. Not tried on a real iPad from a

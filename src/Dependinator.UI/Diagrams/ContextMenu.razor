@@ -9,11 +9,13 @@
    long press opens it, with the hover card of what the finger is on beside it. *@
 @if (contextMenuService.IsOpen)
 {
-  @* Full-screen catcher: any click (or another right-click) elsewhere dismisses the menu. *@
-  <div style="position:fixed;inset:0;z-index:1399;" @onclick="Close"
+  @* Full-screen catcher: any click (or another right-click) elsewhere dismisses the menu.
+     data-keeps-touch-hover: a finger on the catcher or the menu leaves the "+" link handle of
+     the node the menu was opened on (initTouchHover in jsInterop.js). *@
+  <div style="position:fixed;inset:0;z-index:1399;" data-keeps-touch-hover @onclick="Close"
        @oncontextmenu="Close" @oncontextmenu:preventDefault="true"></div>
 
-  <div style="@CssPosition" data-testid="canvas-context-menu">
+  <div style="@CssPosition" data-keeps-touch-hover data-testid="canvas-context-menu">
     @if (contextMenuService.CardHtml is { } cardHtml)
     {
       <div id="@CardElementId" class="dep-tooltip dep-tooltip-menu-card" style="@CardStyle" data-testid="context-menu-card">

@@ -105,6 +105,58 @@ public class LongPressTests(ITestOutputHelper output) : E2ETestBase(output)
         Xunit.Assert.True(moved > 80, $"The view followed the finger by {moved} px, of 120.");
     }
 
+    // The "+" link handle of a node shows on hover, which a finger has not: the node a finger
+    // pressed keeps it instead (initTouchHover in jsInterop.js), also under and after the menu.
+    [E2EFact]
+    public async Task HoldingAFingerOnANode_ShouldShowItsLinkHandle_ToDragAfterTheMenu()
+    {
+        if (!IsChromium)
+            return;
+        await App.GotoMainPageAsync();
+        await App.EnableEditModeAsync();
+        ICDPSession touch = await Context.NewCDPSessionAsync(Page);
+        LocatorBoundingBoxResult canvas = await App.Canvas.BoundingBoxAsync()
+            ?? throw new InvalidOperationException("Canvas is not rendered.");
+        (double emptyX, double emptyY) = (canvas.X + 150, canvas.Y + canvas.Height - 130);
+        (double x, double y) = await CenterOfAsync(App.Node("Externals"));
+        ILocator handle = App.Node("Externals").Locator("g.linkhandle circle");
+        await Expect(handle).ToBeHiddenAsync();
+
+        await TouchAsync(touch, "touchStart", (x, y));
+        await Expect(Menu).ToBeVisibleAsync();
+        await TouchAsync(touch, "touchEnd");
+
+        // A tap beside the menu closes it and leaves the handle.
+        await TouchAsync(touch, "touchStart", (emptyX, emptyY));
+        await TouchAsync(touch, "touchEnd");
+        await Expect(Menu).ToHaveCountAsync(0);
+        await Expect(handle).ToBeVisibleAsync();
+
+        // Dragging the handle draws a link; dropped on the empty canvas it asks for a new node.
+        (double handleX, double handleY) = await CenterOfAsync(handle);
+        await TouchAsync(touch, "touchStart", (handleX, handleY));
+        for (int i = 1; i <= 10; i++)
+        {
+            await TouchAsync(
+                touch,
+                "touchMove",
+                (handleX + (emptyX - handleX) * i / 10, handleY + (emptyY - handleY) * i / 10)
+            );
+            await Page.WaitForTimeoutAsync(30);
+        }
+        await Expect(Page.Locator(".link-drag-overlay")).ToBeVisibleAsync();
+        await Expect(Menu).ToHaveCountAsync(0); // Holding the handle is no long press
+        await TouchAsync(touch, "touchEnd");
+        await Expect(App.IconDialogSearch).ToBeFocusedAsync();
+        await App.PressEscapeUntilGoneAsync(App.IconDialogSearch);
+
+        // A finger somewhere else ends it.
+        await Expect(handle).ToBeVisibleAsync();
+        await TouchAsync(touch, "touchStart", (emptyX, emptyY));
+        await TouchAsync(touch, "touchEnd");
+        await Expect(handle).ToBeHiddenAsync();
+    }
+
     async Task<(double X, double Y)> CenterOfAsync(ILocator locator)
     {
         LocatorBoundingBoxResult box = await locator.BoundingBoxAsync()

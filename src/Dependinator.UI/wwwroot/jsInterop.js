@@ -635,6 +635,52 @@ export function initLinePreview(elementId) {
   document.addEventListener("keydown", clear);
 }
 
+// Touch hover: a finger cannot hover, so the node a finger last pressed counts as hovered for
+// its drag-to-link handle (the "+" beside a node in edit mode, NodeSvg.LinkHandleSvg), which
+// the mouse reveals with :hover (Canvas.razor). The browser's own :hover of a pressed element
+// does not do: it moves to the context menu that a long press opens under the finger. One
+// stylesheet rule names the node's hover group, so it also holds for tiles drawn anew. A press
+// anywhere else ends it, except on that context menu (data-keeps-touch-hover): closing the menu
+// leaves the handle to drag. The mouse ends it too (a touch screen with a mouse).
+let isTouchHoverInit = false;
+
+export function initTouchHover(elementId) {
+  if (isTouchHoverInit) return;
+  isTouchHoverInit = true;
+  const style = document.createElement("style");
+  style.id = "touch-hover-style";
+  document.head.appendChild(style);
+  let shownId = null;
+
+  function show(id) {
+    if (id === shownId) return;
+    shownId = id;
+    if (!id) {
+      style.textContent = "";
+      return;
+    }
+    // Without the canvas id, so the look of a handle under the pointer (Canvas.razor) still wins.
+    const handle = `g.hoverable[id="${CSS.escape(id)}"] .linkhandle`;
+    style.textContent = `${handle} { opacity: 1; visibility: visible; pointer-events: visible; transition: opacity 0.15s ease 0.5s, visibility 0s linear 0.5s; }
+       ${handle} circle { fill: var(--linkhandle-fill); stroke: var(--linkhandle-line); stroke-width: 1px; }
+       ${handle} ellipse { stroke: none; stroke-width: 0; }
+       ${handle} path { stroke: var(--linkhandle-line); stroke-width: 1.2px; }`;
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse") return show(null);
+    const target = event.target;
+    if (document.getElementById(elementId)?.contains(target))
+      return show(target.closest("g.hoverable[id]")?.id ?? null);
+    if (!target.closest?.("[data-keeps-touch-hover]")) show(null);
+  }, true);
+  // A mouse that moves, not the events a browser makes up for a resting mouse when the page
+  // changes under it (Chromium sends a mouse "pointerover" as the long press menu opens).
+  document.addEventListener("pointermove", event => {
+    if (shownId && event.pointerType === "mouse" && (event.movementX || event.movementY)) show(null);
+  }, { capture: true, passive: true });
+}
+
 // Hover card of nodes and lines: the tiles carry no tooltip text; when the mouse rests on a
 // node or line hover group (id "<id>.n" or "<id>.l") for a moment, .NET builds that one item's
 // card (TooltipService.GetTooltipHtml) and it shows near the pointer, in one reused element.

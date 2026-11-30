@@ -275,7 +275,8 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   handle open nothing. Safari on the iPad sends no `contextmenu` event for a long press, so the
   page times it itself (`addLongPressListener` in jsInterop.js, `PointerEvent.IsLongPress`,
   `MenuCardPlacement`). A pen held above the screen (Apple Pencil hover) shows the hover card
-  like a mouse.
+  like a mouse. In edit mode the node a finger pressed keeps its "+" link handle until a touch
+  elsewhere, also after its menu is closed (`initTouchHover`).
 - **Go to marks the node instead of selecting it (Nov 13).** Search, the dependency explorer,
   the breadcrumb, Ask and rule links, the problems, hidden nodes and path lists, notes, share links,
   the tour and VS Code following the editor used to select the node they went to, which dropped
