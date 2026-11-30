@@ -45,3 +45,9 @@ updates:
       # uses the JavaScript API of the 6.x line (docs/notes/TYPESCRIPT-PARSER.md).
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # The helper runs on the editor's own Node.js in VS Code (Node 22 in the oldest VS Code the
+      # extension supports, engines.vscode in src/Dependinator.VsCodeExt/package.json) or on node
+      # from the PATH, so its Node types stay on that major. Move them by hand together with the
+      # extension's @types/node when the minimum VS Code is raised.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
