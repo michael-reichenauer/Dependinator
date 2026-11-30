@@ -8,14 +8,6 @@
 #   ./scripts/updatepackages -m    upgrade all versions, including major
 cd "$(dirname "$0")/.."
 
-# Function to check if dotnet-outdated is installed
-check_dotnet_outdated_installed() {
-    if ! dotnet tool list -g | grep -q 'dotnet-outdated'; then
-        echo "dotnet-outdated is not installed. Installing it now..."
-        dotnet tool install --global dotnet-outdated-tool
-    fi
-}
-
 # Initialize variables
 update_packages=false
 include_major=false
@@ -43,8 +35,9 @@ vscode_ext_dir="$PWD/src/Dependinator.VsCodeExt"
 # Directory holding the TypeScript parser's Node.js helper (bundled into Dependinator.TypeScriptParser)
 ts_helper_dir="$PWD/src/Dependinator.TypeScriptParser/NodeParser"
 
-# Check if dotnet-outdated is installed
-check_dotnet_outdated_installed
+# dotnet-outdated is a local tool (.config/dotnet-tools.json), so it needs no global
+# install and no ~/.dotnet/tools on the PATH
+dotnet tool restore > /dev/null || exit 1
 
 # ---------------------------------------------------------------------------------
 # .NET packages
@@ -52,17 +45,17 @@ check_dotnet_outdated_installed
 if [ "$update_packages" = true ]; then
     if [ "$include_major" = true ]; then
         echo "Upgrading all packages (including major) in '$PWD' ..."
-        dotnet outdated "$projectFile" --upgrade
+        dotnet tool run dotnet-outdated --upgrade
     else
         echo "Upgrading all non-major packages in '$PWD' ..."
-        dotnet outdated "$projectFile" --upgrade --version-lock Major
+        dotnet tool run dotnet-outdated --upgrade --version-lock Major
     fi
 fi
 
 echo
 echo "================================================================================="
 echo "Listing all outdated packages in $PWD"
-dotnet outdated
+dotnet tool run dotnet-outdated
 echo
 echo "================================================================================="
 echo "Checking for vulnerable packages in $PWD"
