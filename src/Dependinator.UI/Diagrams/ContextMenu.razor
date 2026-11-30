@@ -16,7 +16,7 @@
   <div style="@CssPosition" data-testid="canvas-context-menu">
     @if (contextMenuService.CardHtml is { } cardHtml)
     {
-      <div class="dep-tooltip dep-tooltip-menu-card" style="@CardStyle" data-testid="context-menu-card">
+      <div id="@CardElementId" class="dep-tooltip dep-tooltip-menu-card" style="@CardStyle" data-testid="context-menu-card">
         @((MarkupString)cardHtml)
       </div>
     }
@@ -196,6 +196,11 @@
   [Inject]
   IInteractionService interactionService { get; set; } = null!;
 
+  [Inject]
+  IJSInterop jSInterop { get; set; } = null!;
+
+  const string CardElementId = "dep-menu-card";
+
   string MenuClass => themeService.IsDark ? "dep-dark-menu" : "dep-light-menu";
 
   string EditModeIcon => viewOptions.IsEditingEnabled
@@ -205,6 +210,15 @@
   protected override void OnInitialized() => contextMenuService.StateChanged += OnStateChanged;
 
   void OnStateChanged() => InvokeAsync(StateHasChanged);
+
+  // The card is placed by the room its largest width needs; how tall it and the menu are is
+  // known only once they are drawn, so a card that reaches past the screen's top or bottom is
+  // moved back in then.
+  protected override async Task OnAfterRenderAsync(bool firstRender)
+  {
+    if (contextMenuService.IsOpen && contextMenuService.CardHtml is not null)
+      await jSInterop.Call("keepInViewport", CardElementId);
+  }
 
   // The menu is anchored via fixed positioning at the click's viewport coordinates. Near the
   // right or bottom edge it opens towards the left/top instead, so it never runs off screen.

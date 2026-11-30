@@ -441,20 +441,23 @@ export function addMouseEventListener(elementId, eventName, instance, functionNa
 }
 
 // A long press is the touch screen's right-click: a finger (or a pen) held still on the canvas
-// for a moment sends a "contextmenu" event to .NET, with the press's position and target and the
-// item whose hover card a mouse resting there would show (TipId), since a finger cannot hover.
-// Safari on the iPad sends no contextmenu event of its own for a long press. A second finger
-// (a pinch), a release or a move (a drag) before the time is up is no long press.
+// for a moment sends a "contextmenu" event to .NET, with where the finger is, what is under it
+// and the item whose hover card a mouse resting there would show (TipId), since a finger cannot
+// hover. Safari on the iPad sends no contextmenu event of its own for a long press. A second
+// finger (a pinch), a release or a move (a drag) before the time is up is no long press.
 const longPressDelayMs = 500; // As long as a press can be and still be a click (PointerEventService.ClickTimeout)
 const longPressMaxMove = 10; // px a resting finger may drift
 const longPressNativeGuardMs = 700;
-let longPressMenuUntil = 0; // The browser's own contextmenu events are dropped until then
+// The browser's own contextmenu events are dropped until then. Always a time, never "while the
+// finger is down": a release that never arrives (the pressed element was drawn anew and lost the
+// pointer) must not leave the mouse without its right-click.
+let longPressMenuUntil = 0;
 
 export function addLongPressListener(elementId, instance, functionName) {
   const element = document.getElementById(elementId);
   const batcher = getInputBatcher(elementId);
   const pointers = new Set();
-  let press = null; // The one finger down: { id, x, y, target, data, timer, isFired }
+  let press = null; // The one finger down: { id, x, y, lastX, lastY, target, data, timer, isFired }
 
   function cancel() {
     if (!press) return;
@@ -466,10 +469,23 @@ export function addLongPressListener(elementId, instance, functionName) {
   function fire() {
     if (!press) return;
     press.isFired = true;
-    longPressMenuUntil = Infinity; // Until the finger is up, and a moment longer
-    press.data.TipId = tooltipTargetAt?.(press.target, press.x, press.y) ?? "";
+    longPressMenuUntil = Date.now() + longPressNativeGuardMs;
+
+    // What is under the finger now: the view can have moved since the press (a pan by the
+    // finger's own drift, a go to still flying), and the pressed element can have been drawn
+    // anew. The pressed element stands in when something else lies over the canvas there.
+    const under = document.elementFromPoint(press.lastX, press.lastY);
+    const target = under && element.contains(under) ? under : press.target;
+    const frame = canvasFrameRect(element);
+    const data = press.data;
+    data.TargetId = target.id;
+    data.ClientX = press.lastX;
+    data.ClientY = press.lastY;
+    data.OffsetX = press.lastX - frame.left;
+    data.OffsetY = press.lastY - frame.top;
+    data.TipId = tooltipTargetAt?.(target, press.lastX, press.lastY) ?? "";
     flushInputBatch(batcher);
-    instance.invokeMethodAsync(functionName, press.data);
+    instance.invokeMethodAsync(functionName, data);
   }
 
   element.addEventListener("pointerdown", (event) => {
@@ -477,11 +493,14 @@ export function addLongPressListener(elementId, instance, functionName) {
     if (event.isPrimary) pointers.clear(); // No other finger is down: forget any that never got its release
     pointers.add(event.pointerId);
     cancel();
-    if (pointers.size !== 1) return;
+    // One finger, or a pen's tip: its barrel button and eraser are no long press.
+    if (pointers.size !== 1 || event.button !== 0) return;
     press = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
       target: event.target,
       data: pointerEventData("contextmenu", event),
       isFired: false,
@@ -491,6 +510,8 @@ export function addLongPressListener(elementId, instance, functionName) {
 
   element.addEventListener("pointermove", (event) => {
     if (!press || press.isFired || event.pointerId !== press.id) return;
+    press.lastX = event.clientX;
+    press.lastY = event.clientY;
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > longPressMaxMove) cancel();
   }, { passive: true });
 
@@ -500,6 +521,20 @@ export function addLongPressListener(elementId, instance, functionName) {
   }
   element.addEventListener("pointerup", onUp);
   element.addEventListener("pointercancel", onUp);
+}
+
+// Moves an element that reaches past the window's top or bottom edge back inside (the card
+// beside a long press's context menu, whose height is known only once it is drawn).
+export function keepInViewport(elementId) {
+  const element = document.getElementById(elementId);
+  if (!element) return;
+  const margin = 8;
+  element.style.transform = "";
+  const rect = element.getBoundingClientRect();
+  let shift = 0;
+  if (rect.bottom > window.innerHeight - margin) shift = window.innerHeight - margin - rect.bottom;
+  if (rect.top + shift < margin) shift = margin - rect.top;
+  if (shift) element.style.transform = `translateY(${shift}px)`;
 }
 
 export function addPointerEventListener(elementId, eventName, instance, functionName) {

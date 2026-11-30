@@ -36,12 +36,19 @@ public class LongPressTests(ITestOutputHelper output) : E2ETestBase(output)
         await Expect(Menu).ToHaveCountAsync(0);
         await App.DeselectAsync();
 
+        // A resting finger drifts a little: that is still a long press, on the node it is on.
         await TouchAsync(touch, "touchStart", (x, y));
+        await TouchAsync(touch, "touchMove", (x + 3, y + 2));
         await Expect(Menu).ToBeVisibleAsync();
         await Expect(Page.GetByTestId("context-menu-about")).ToBeVisibleAsync();
         await Expect(Card).ToBeVisibleAsync();
         await Expect(Card).ToContainTextAsync("Externals");
         await Expect(Card).ToContainTextAsync("used by");
+
+        // And drifting under the open menu moves nothing and keeps the menu.
+        await TouchAsync(touch, "touchMove", (x + 6, y + 4));
+        await Page.WaitForTimeoutAsync(300);
+        await Expect(Menu).ToBeVisibleAsync();
 
         // Lifting the finger leaves the menu open and is no click on what is under it.
         await TouchAsync(touch, "touchEnd");

@@ -583,10 +583,14 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
   `PointerEventService.ClickTimeout`, so a press is a click or a long press, never both) within
   10 px sends a "contextmenu" event with `PointerType` and `TipId`, the item whose hover card a
   mouse resting there would show (`tooltipTargetAt`, the hover card's own rules: an open
-  container's name or header, no card for a large open container). `ContextMenuService.Open`
+  container's name or header, no card for a large open container). The event is for what is
+  under the finger when the time is up (`elementFromPoint` at its last position), not for the
+  pressed element: the view can have moved since (the finger's own drift pans it, a go to can
+  still be flying). `ContextMenuService.Open`
   renders that card beside the menu (`CardHtml`, placed by `MenuCardPlacement`: beside the menu,
-  above or below it when the screen is too narrow). A right-click gets no card: the mouse has
-  shown it. Michael asked for a way to hover on the iPad and for the menus; one gesture for both
+  above or below it when the screen is too narrow; by the largest widths, since it is placed in
+  the menu's own render, and `keepInViewport` moves a card that reaches past the top or bottom
+  back in once it is drawn). A right-click gets no card: the mouse has shown it. Michael asked for a way to hover on the iPad and for the menus; one gesture for both
   was Claude's proposal, like the preview iPadOS shows with its own context menus.
 - The finger is still down when the menu opens (`InteractionService.isLongPressHeld`): while it
   rests, its moves do nothing, and once it is 10 px away the menu closes and the move is handled
@@ -595,7 +599,14 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
   slow tap must not) and on the edit handles (the "+" link handle, resize, bend points): they
   are pressed to be dragged.
 - Browsers that send their own `contextmenu` for a long press (Android, Windows touch screens)
-  have it dropped: by its `pointerType`, and for a moment around our own (`longPressMenuUntil`).
+  have it dropped: by its `pointerType`, and for a moment around our own (`longPressMenuUntil`,
+  always a time and never "while the finger is down": a release that never arrives, because the
+  pressed element was drawn anew and lost the pointer, would leave the mouse without its
+  right-click). A pen's barrel button is a right-click, not a long press.
+- A resting finger's drift starts a pan, or a move of a selected node in edit mode, before the
+  menu opens (as a tap's drift always did); the release ends it as usual, with the menu open.
+  Refusing the menu while a node move is under way would make a long press on a selected node
+  fail at the first drifted pixel.
 - The "+" link handle shows on touch through CSS `:hover`, which Safari sets on the touched
   element and keeps until the next touch elsewhere. Closing a long press's menu is a touch
   elsewhere (the full-screen catcher), so the handle may need a tap on the node afterwards.
