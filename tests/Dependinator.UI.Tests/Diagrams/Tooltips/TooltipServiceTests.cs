@@ -546,6 +546,75 @@ public class TooltipServiceTests
         Assert.Contains("Uses in SharedTheme2Colors1", text);
     }
 
+    // Only external libraries are used: each is a place, and "Externals" is not named as where
+    // they are.
+    [Fact]
+    public void GetHtml_ShouldListExternalLibrariesAsAStubsPlaces_WithoutNamingExternals()
+    {
+        Line stub;
+        using (var model = modelMgr.UseModel())
+        {
+            var app = AddNode(model, "App", model.Root, NodeType.Namespace);
+            var main = AddNode(model, "App.Main", app);
+            var externals = AddNode(model, "Externals", model.Root, NodeType.Externals);
+            var mud = AddNode(model, "Mud", externals, NodeType.Assembly);
+            var json = AddNode(model, "Json", externals, NodeType.Assembly);
+            AddLink(model, main, AddNode(model, "Mud.Button", mud));
+            AddLink(model, main, AddNode(model, "Mud.Theme", mud));
+            AddLink(model, main, AddNode(model, "Json.Reader", json));
+            stub = model.Lines.Values.Single(l => l.Source == main && l.Target == app);
+        }
+
+        var text = Text(Html(NewService(), PointerId.FromLine(stub.Id).ElementId));
+
+        Assert.Contains("UsesMud (dll)2Json (dll)1", text);
+        Assert.DoesNotContain("Externals", text);
+    }
+
+    // A method that uses its own type beside types elsewhere: the type is a place too, but it
+    // is not in the area of the others, so no area is named.
+    [Fact]
+    public void GetHtml_ShouldNotNameAnArea_WhenAStubsContainerIsAPlaceItself()
+    {
+        Line stub;
+        using (var model = modelMgr.UseModel())
+        {
+            var app = AddNode(model, "App", model.Root, NodeType.Namespace);
+            var type = AddNode(model, "App.Main", app);
+            var run = AddNode(model, "App.Main.Run", type, NodeType.MethodMember);
+            var shared = AddNode(model, "Shared", model.Root, NodeType.Namespace);
+            AddLink(model, run, type);
+            AddLink(model, run, AddNode(model, "Shared.Theme", shared));
+            AddLink(model, run, AddNode(model, "Shared.Colors", shared));
+            stub = model.Lines.Values.Single(l => l.Source == run && l.Target == type);
+        }
+
+        var text = Text(Html(NewService(), PointerId.FromLine(stub.Id).ElementId));
+
+        Assert.Contains("UsesColors1Main1Theme1", text);
+        Assert.DoesNotContain("Uses in", text);
+    }
+
+    // Several links between the same two nodes are one group that is the line itself: the count
+    // says it all, and no row repeats the title.
+    [Fact]
+    public void GetHtml_ShouldShowNoRows_WhenTheOnlyGroupIsTheLinesOwnEnds()
+    {
+        Line line;
+        using (var model = modelMgr.UseModel())
+        {
+            var a = AddNode(model, "A", model.Root);
+            var b = AddNode(model, "B", model.Root);
+            AddLink(model, a, b);
+            line = model.Lines.Values.Single(l => l.Source == a && l.Target == b);
+        }
+
+        var html = Html(NewService(), PointerId.FromLine(line.Id).ElementId);
+
+        Assert.Contains("1 link", html);
+        Assert.DoesNotContain("dep-tt-group", html);
+    }
+
     [Fact]
     public void GetHtml_ShouldShowAZonesLabel_WithoutItsGeneratedName()
     {

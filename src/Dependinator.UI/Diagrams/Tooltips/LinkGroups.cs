@@ -57,7 +57,9 @@ static class LinkGroups
             .OrderByDescending(place => place.Count)
             .ThenBy(place => place.Node.LongName, StringComparer.Ordinal)
             .ToList();
-        return (isAround || fromChain.Contains(area) ? null : area, places);
+        // "Externals" is no part of the model to name: its libraries are the places
+        var hasArea = !isAround && !fromChain.Contains(area) && area.Type != Parsing.NodeType.Externals;
+        return (hasArea ? area : null, places);
     }
 
     // The node with the end in it that hangs off the chain of the stub's ancestors. All external

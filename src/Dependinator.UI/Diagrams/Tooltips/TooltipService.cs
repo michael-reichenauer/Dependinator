@@ -211,7 +211,17 @@ partial class TooltipService(
         var (area, places) = LinkGroups.Places(outside, container);
         var own = farEnds.Count - outside.Count;
         if (own > 0)
-            places = [.. places.Append(new LinkGroups.Place(container, own)).OrderByDescending(place => place.Count)];
+        {
+            // The container is in no area with the places outside it
+            area = null;
+            places =
+            [
+                .. places
+                    .Append(new LinkGroups.Place(container, own))
+                    .OrderByDescending(place => place.Count)
+                    .ThenBy(place => place.Node.LongName, StringComparer.Ordinal),
+            ];
+        }
 
         var heading = (line.IsInheritance, isIncoming, area) switch
         {
