@@ -44,6 +44,16 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   `LineStub.GetDirection` turns one aside when a sibling line leaves the same anchor that way.
   The length is in the container's units (so the two stubs between neighbours stay apart at the
   layout's 60-unit gap) within pixel limits.
+- **Line and stub hover cards (Nov 30 2026, Michael).** A line's card groups its links
+  (`LinkGroups`): each side by the children of its ends' common ancestor, a child with over 90%
+  of the links opened in turn (one stray link to a `System` polyfill left Demo.UI → Demo.Core as
+  "Diagrams → Demo 779"). The first three links by name, as before, said nothing about a line of
+  hundreds. A stub's card lists the far places instead of pairs: by where they branch off from
+  the stub's own ancestors (other projects, sibling namespaces, each external library, never
+  "Externals" or the stub's own solution), or inside the one other part they are all in, named in
+  the heading ("Uses in Demo.UI.Shared"). "Click to show these lines" is shown only when a click
+  does that: a drawn stub (`LineStub.IsStub` with the shown path), not selected or explored, no
+  cycles shown.
 - **A selected stub's lines (Nov 13, Michael).** Selecting a stub draws that stub's lines end
   to end: what uses the node from outside its container, or what it uses outside, not the lines
   of the node's other stub. `RepLineService.Sync` takes a `LineReveal` (from

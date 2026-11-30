@@ -6,6 +6,7 @@ using Dependinator.UI.Diagrams.Cycles;
 using Dependinator.UI.Diagrams.Icons;
 using Dependinator.UI.Diagrams.Interaction;
 using Dependinator.UI.Diagrams.Lines;
+using Dependinator.UI.Diagrams.Navigation;
 using Dependinator.UI.Diagrams.Rules;
 using Dependinator.UI.Modeling.Models;
 
@@ -14,7 +15,8 @@ namespace Dependinator.UI.Diagrams.Tooltips;
 // The hover card of a node or line (initTooltips in jsInterop.js shows it, asking through Canvas.GetTooltipHtml). It is built only when the pointer rests
 // on an item, one item at a time, so the diagram tiles carry no tooltip text at all: a node's
 // kind, where it is, its description, what it uses and is used by, and its problems; a line's
-// ends, link count and first links, and whether it is part of a cycle or breaks a rule.
+// ends, link count and what its links are (grouped, see LinkGroups), and whether it is part of a
+// cycle or breaks a rule; a stub's places outside its container, and that a click shows them.
 interface ITooltipService
 {
     // The card's inner HTML for a hover group's element id ("<id>.n" or "<id>.l"), or null when
@@ -23,10 +25,19 @@ interface ITooltipService
 }
 
 [Scoped]
-partial class TooltipService(IModelMgr modelMgr, ICycleService cycleService, IRuleService ruleService) : ITooltipService
+partial class TooltipService(
+    IModelMgr modelMgr,
+    ICycleService cycleService,
+    IRuleService ruleService,
+    IPathFinderService pathFinderService,
+    IViewOptions viewOptions
+) : ITooltipService
 {
     const int MaxDescriptionLength = 400;
-    const int ShownLinks = 3;
+
+    // The rows of a line's links; one more is shown when that is all there are, since a
+    // "+ 1 more" row would take the same room.
+    const int ShownGroups = 5;
 
     // The dependency counts per node, for the structure version they were counted at: resting on
     // a large container walks all links inside it once, not on every pause.
@@ -111,6 +122,7 @@ partial class TooltipService(IModelMgr modelMgr, ICycleService cycleService, IRu
     {
         var isCyclic = cycleService.GetCyclicLineIds().Contains(lineId);
         var isViolation = ruleService.GetViolatingLineIds().Contains(lineId);
+        var isOnPath = pathFinderService.GetPathLineIds()?.Contains(lineId) == true;
 
         using var model = modelMgr.UseModel();
         if (!model.Lines.TryGetValue(lineId, out var line))
@@ -150,22 +162,7 @@ partial class TooltipService(IModelMgr modelMgr, ICycleService cycleService, IRu
 
         // A hand-drawn line's one link would only repeat its two ends.
         if (count > 0 && !isManual)
-        {
-            var links = line
-                .Links.Select(l => (Source: LinkEndName(l.Source), Target: LinkEndName(l.Target)))
-                .Distinct()
-                .OrderBy(l => l.Source, StringComparer.Ordinal)
-                .ThenBy(l => l.Target, StringComparer.Ordinal)
-                .ToList();
-            html.Append("<div class=\"dep-tt-sec\">");
-            foreach (var (source, target) in links.Take(ShownLinks))
-                html.Append(
-                    $"<div class=\"dep-tt-link\"><code>{HttpUtility.HtmlEncode(source)}</code><span>→&nbsp;{HttpUtility.HtmlEncode(target)}</span></div>"
-                );
-            if (links.Count > ShownLinks)
-                html.Append($"<div class=\"dep-tt-more\">+ {links.Count - ShownLinks} more</div>");
-            html.Append("</div>");
-        }
+            html.Append(crossesBorder ? StubPlacesHtml(line) : LinkPairsHtml(line));
 
         List<string> chips = [];
         if (isCyclic)
@@ -174,7 +171,83 @@ partial class TooltipService(IModelMgr modelMgr, ICycleService cycleService, IRu
             chips.Add(Chip("✕ breaks a rule", "dep-tt-err"));
         AddRow(html, chips);
 
+        // Selecting a stub draws its lines (LineReveal), which nothing on the stub says. Not
+        // while its lines are shown already, nor while cycles are shown (no reveal then).
+        if (LineStub.IsStub(line, isOnPath) && !line.IsSelected && !line.IsExplored && !viewOptions.IsCyclesShown)
+            html.Append("<div class=\"dep-tt-hint\">Click to show these lines</div>");
+
         return html.ToString();
+    }
+
+    // What the line's links are: "Diagrams → Utils 412", the largest groups first (LinkGroups).
+    static string LinkPairsHtml(Line line)
+    {
+        var pairs = LinkGroups.Pairs([.. line.Links]);
+        // One group that is the line's own two ends would only repeat the card's title.
+        if (pairs is [var only] && only.Source == line.Source && only.Target == line.Target)
+            return "";
+        var hasCounts = pairs.Any(pair => pair.Count > 1);
+        var shown = Shown(pairs);
+        var html = new StringBuilder("<div class=\"dep-tt-sec\">");
+        foreach (var pair in shown)
+        {
+            var ends =
+                $"<span>{GroupNameHtml(pair.Source)}</span> <span><span class=\"dep-tt-to\">→</span>&nbsp;{GroupNameHtml(pair.Target)}</span>";
+            html.Append(GroupRowHtml(ends, pair.Count, hasCounts));
+        }
+        html.Append(MoreHtml(pairs.Count - shown.Count, pairs.Skip(shown.Count).Sum(pair => pair.Count)));
+        return html.Append("</div>").ToString();
+    }
+
+    // Where a stub's links come from, or go to, outside its container: the places a click on
+    // the stub draws its lines to. A link between the container itself and the child (a method
+    // using its own type) does not cross the border and counts as the container.
+    static string StubPlacesHtml(Line line)
+    {
+        var isIncoming = LineStub.IsIncoming(line);
+        var container = isIncoming ? line.Source : line.Target;
+        var farEnds = line.Links.Select(link => isIncoming ? link.Source : link.Target).ToList();
+        List<Node> outside = [.. farEnds.Where(end => end != container)];
+        var (area, places) = LinkGroups.Places(outside, container);
+        var own = farEnds.Count - outside.Count;
+        if (own > 0)
+            places = [.. places.Append(new LinkGroups.Place(container, own)).OrderByDescending(place => place.Count)];
+
+        var heading = (line.IsInheritance, isIncoming, area) switch
+        {
+            (true, true, null) => "Inherited by",
+            (true, true, _) => "Inherited",
+            (true, false, _) => "Inherits",
+            (false, true, null) => "Used by",
+            (false, true, _) => "Used",
+            (false, false, _) => "Uses",
+        };
+        if (area is not null)
+            heading += $" in {Breakable(area.LongName)}";
+        var shown = Shown(places);
+        var html = new StringBuilder($"<div class=\"dep-tt-sec\"><div class=\"dep-tt-kind\">{heading}</div>");
+        foreach (var place in shown)
+            html.Append(GroupRowHtml($"<span>{GroupNameHtml(place.Node)}</span>", place.Count, hasCount: true));
+        html.Append(MoreHtml(places.Count - shown.Count, places.Skip(shown.Count).Sum(place => place.Count)));
+        return html.Append("</div>").ToString();
+    }
+
+    static IReadOnlyList<T> Shown<T>(IReadOnlyList<T> groups) =>
+        groups.Count <= ShownGroups + 1 ? groups : [.. groups.Take(ShownGroups)];
+
+    static string GroupRowHtml(string ends, int count, bool hasCount) =>
+        $"<div class=\"dep-tt-group\"><div class=\"dep-tt-ends\">{ends}</div>"
+        + (hasCount ? $"<span class=\"dep-tt-count\">{count}</span>" : "")
+        + "</div>";
+
+    // "+ 12 more (340 links)" for the groups not shown.
+    static string MoreHtml(int moreGroups, int moreLinks)
+    {
+        if (moreGroups == 0)
+            return "";
+        // With one link in each group the count of links would only repeat the count of rows.
+        var links = moreLinks > moreGroups ? $" ({moreLinks} links)" : "";
+        return $"<div class=\"dep-tt-more\">+ {moreGroups} more{links}</div>";
     }
 
     // "Class in Demo.UI.Modeling": the node's kind, and the container it is in (none at the top).
@@ -419,9 +492,11 @@ partial class TooltipService(IModelMgr modelMgr, ICycleService cycleService, IRu
     static bool IsCounted(Node problemNode, Node node) =>
         problemNode.Visibility != NodeVisibility.Hidden && IsInside(problemNode, node);
 
-    // A link end as "Type.Member" for a member, else its short name.
-    static string LinkEndName(Node node) =>
-        node.Type.IsMember && !node.Parent.IsRoot ? $"{node.Parent.ShortName}.{node.ShortName}" : node.ShortName;
+    // A group of link ends by its node's name as the diagram shows it, a member as "Type.Member".
+    static string GroupNameHtml(Node node) =>
+        node.Type.IsMember && !node.Parent.IsRoot
+            ? $"{node.Parent.HtmlDisplayName}.<wbr>{node.HtmlDisplayName}"
+            : node.HtmlDisplayName;
 
     static void AddRow(StringBuilder html, List<string> chips)
     {

@@ -2124,18 +2124,52 @@ button.dep-rules__node:hover {
     border-top: 1px solid var(--dep-tt-line);
 }
 
-/* A link's two ends side by side, the target below when both do not fit (long member names). */
-.dep-tt-link {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    column-gap: 12px;
+/* A group of a line's links (LinkGroups): its ends, the target below when both do not fit, and
+   how many links it is. The ends are plain inline boxes: as flex items a long name wrapped one
+   letter per line. */
+.dep-tt-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 14px;
+    align-items: baseline;
     font-size: 12px;
+    margin-top: 1px;
 }
 
-.dep-tt-link span {
+/* No hanging indent for a target that wraps: with a negative text-indent the card was sized
+   for the row and the row then wrapped in it. */
+.dep-tt-ends > span {
+    display: inline-block;
+    max-width: 100%;
+}
+
+.dep-tt-to {
+    color: var(--dep-tt-accent);
+    font-weight: 700;
+}
+
+.dep-tt-count {
     color: var(--dep-tt-muted);
-    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.dep-tt-sec .dep-tt-kind,
+.dep-tt-sec .dep-tt-more {
+    margin: 0 0 2px;
+}
+
+.dep-tt-sec .dep-tt-more {
+    margin: 3px 0 0;
+}
+
+/* What a click on a stub does. */
+.dep-tt-hint {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--dep-tt-line);
+    color: var(--dep-tt-accent);
+    font-size: 11.5px;
 }
 
 .dep-tt-row {
