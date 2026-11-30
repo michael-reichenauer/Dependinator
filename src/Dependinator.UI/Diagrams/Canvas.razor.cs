@@ -117,6 +117,7 @@ partial class Canvas : ComponentBase, IUIComponent, IDisposable
 
             await jSInterop.Call("initializeFileDropZone", dropZoneElement, inputFile.Element);
             await jSInterop.Call("initLinePreview", "svgcanvas");
+            await jSInterop.Call("initTouchHover", "svgcanvas");
             // Disposed while initializing: a newer canvas owns the hover card's listeners.
             if (isDisposed)
                 return;

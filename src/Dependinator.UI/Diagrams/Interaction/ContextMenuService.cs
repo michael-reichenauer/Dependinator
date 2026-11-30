@@ -29,6 +29,10 @@ interface IContextMenuService
     bool IsTargetManualNode { get; }
     bool IsTargetContainer { get; }
     bool CanShowTargetSource { get; }
+
+    // The hover card (TooltipService) of what a finger was held on, shown beside the menu since
+    // a finger cannot hover; null for a right-click, where the mouse has shown it already.
+    string? CardHtml { get; }
     event Action? StateChanged;
 
     // Opens the menu at the right-clicked position (remembering the event for the actions below).
@@ -83,7 +87,8 @@ class ContextMenuService(
     IAboutNodeService aboutNodeService,
     Ask.IAskModelService askModelService,
     IModelMgr modelMgr,
-    IApplicationEvents applicationEvents
+    IApplicationEvents applicationEvents,
+    Tooltips.ITooltipService tooltipService
 ) : IContextMenuService
 {
     // The right-click event, kept so the placement uses the same position/target the menu opened at.
@@ -97,6 +102,7 @@ class ContextMenuService(
     public bool IsTargetManualNode { get; private set; }
     public bool IsTargetContainer { get; private set; }
     public bool CanShowTargetSource { get; private set; }
+    public string? CardHtml { get; private set; }
     public event Action? StateChanged;
 
     public void Open(PointerEvent e)
@@ -105,8 +111,25 @@ class ContextMenuService(
         targetId = PointerId.Parse(e.TargetId);
         ScreenPos = new Pos(e.ClientX, e.ClientY);
         ResolveTarget();
+        CardHtml = GetCardHtml(e);
         IsOpen = true;
         StateChanged?.Invoke();
+    }
+
+    string? GetCardHtml(PointerEvent e)
+    {
+        if (!e.IsLongPress || e.TipId == "")
+            return null;
+        try
+        {
+            return tooltipService.GetHtml(e.TipId);
+        }
+        catch (Exception ex)
+        {
+            // A card is never worth an error in the UI; the menu opens without it.
+            Log.Warn($"No card for {e.TipId}: {ex.Message}");
+            return null;
+        }
     }
 
     // A right-click on a node's own box (an icon, or an open container's chrome) targets that

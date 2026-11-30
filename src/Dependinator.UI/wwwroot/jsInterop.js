@@ -411,6 +411,10 @@ export function addMouseEventListener(elementId, eventName, instance, functionNa
     // Suppress the browser's native right-click menu so the app can show its own.
     if (eventName == "contextmenu") {
       event.preventDefault();
+      // A long press opens the menu itself (addLongPressListener); some browsers (Android,
+      // Windows touch screens) also send their own event for it, at their own time: dropped by
+      // its pointer type, and for a moment after a finger went down or our own event was sent.
+      if (event.pointerType === "touch" || Date.now() < longPressMenuUntil) return;
     }
 
     const data = mouseEventData(eventName, event);
@@ -435,6 +439,105 @@ export function addMouseEventListener(elementId, eventName, instance, functionNa
   }
 
   document.getElementById(elementId).addEventListener(eventName, eventHandler)
+}
+
+// A long press is the touch screen's right-click: a finger (or a pen) held still on the canvas
+// for a moment sends a "contextmenu" event to .NET, with where the finger is, what is under it
+// and the item whose hover card a mouse resting there would show (TipId), since a finger cannot
+// hover. Safari on the iPad sends no contextmenu event of its own for a long press. A second
+// finger (a pinch), a release or a move (a drag) before the time is up is no long press.
+const longPressDelayMs = 500; // As long as a press can be and still be a click (PointerEventService.ClickTimeout)
+const longPressMaxMove = 10; // px a resting finger may drift
+const longPressNativeGuardMs = 700;
+// The browser's own contextmenu events are dropped until then. Always a time, never "while the
+// finger is down": a release that never arrives (the pressed element was drawn anew and lost the
+// pointer) must not leave the mouse without its right-click.
+let longPressMenuUntil = 0;
+
+export function addLongPressListener(elementId, instance, functionName) {
+  const element = document.getElementById(elementId);
+  const batcher = getInputBatcher(elementId);
+  const pointers = new Set();
+  let press = null; // The one finger down: { id, x, y, lastX, lastY, target, data, timer, isFired }
+
+  function cancel() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (press.isFired) longPressMenuUntil = Date.now() + longPressNativeGuardMs;
+    press = null;
+  }
+
+  function fire() {
+    if (!press) return;
+    press.isFired = true;
+    longPressMenuUntil = Date.now() + longPressNativeGuardMs;
+
+    // What is under the finger now: the view can have moved since the press (a pan by the
+    // finger's own drift, a go to still flying), and the pressed element can have been drawn
+    // anew. The pressed element stands in when something else lies over the canvas there.
+    const under = document.elementFromPoint(press.lastX, press.lastY);
+    const target = under && element.contains(under) ? under : press.target;
+    const frame = canvasFrameRect(element);
+    const data = press.data;
+    data.TargetId = target.id;
+    data.ClientX = press.lastX;
+    data.ClientY = press.lastY;
+    data.OffsetX = press.lastX - frame.left;
+    data.OffsetY = press.lastY - frame.top;
+    data.TipId = tooltipTargetAt?.(target, press.lastX, press.lastY) ?? "";
+    flushInputBatch(batcher);
+    instance.invokeMethodAsync(functionName, data);
+  }
+
+  element.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") return;
+    if (event.isPrimary) pointers.clear(); // No other finger is down: forget any that never got its release
+    pointers.add(event.pointerId);
+    cancel();
+    // One finger, or a pen's tip: its barrel button and eraser are no long press.
+    if (pointers.size !== 1 || event.button !== 0) return;
+    press = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      target: event.target,
+      data: pointerEventData("contextmenu", event),
+      isFired: false,
+    };
+    press.timer = setTimeout(fire, longPressDelayMs);
+    // A browser's own long press event can come before ours and without a pointer type.
+    longPressMenuUntil = Date.now() + longPressDelayMs + longPressNativeGuardMs;
+  });
+
+  element.addEventListener("pointermove", (event) => {
+    if (!press || press.isFired || event.pointerId !== press.id) return;
+    press.lastX = event.clientX;
+    press.lastY = event.clientY;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > longPressMaxMove) cancel();
+  }, { passive: true });
+
+  function onUp(event) {
+    pointers.delete(event.pointerId);
+    if (press?.id === event.pointerId) cancel();
+  }
+  element.addEventListener("pointerup", onUp);
+  element.addEventListener("pointercancel", onUp);
+}
+
+// Moves an element that reaches past the window's top or bottom edge back inside (the card
+// beside a long press's context menu, whose height is known only once it is drawn).
+export function keepInViewport(elementId) {
+  const element = document.getElementById(elementId);
+  if (!element) return;
+  const margin = 8;
+  element.style.transform = "";
+  const rect = element.getBoundingClientRect();
+  let shift = 0;
+  if (rect.bottom > window.innerHeight - margin) shift = window.innerHeight - margin - rect.bottom;
+  if (rect.top + shift < margin) shift = margin - rect.top;
+  if (shift) element.style.transform = `translateY(${shift}px)`;
 }
 
 export function addPointerEventListener(elementId, eventName, instance, functionName) {
@@ -532,10 +635,59 @@ export function initLinePreview(elementId) {
   document.addEventListener("keydown", clear);
 }
 
+// Touch hover: a finger cannot hover, so the node a finger last pressed counts as hovered for
+// its drag-to-link handle (the "+" beside a node in edit mode, NodeSvg.LinkHandleSvg), which
+// the mouse reveals with :hover (Canvas.razor). The browser's own :hover of a pressed element
+// is not to rely on: not every browser sets one for a finger, and the context menu of a long
+// press comes up under the finger. One
+// stylesheet rule names the node's hover group, so it also holds for tiles drawn anew. A press
+// anywhere else ends it, except on that context menu (data-keeps-touch-hover): closing the menu
+// leaves the handle to drag. The mouse ends it too (a touch screen with a mouse).
+let isTouchHoverInit = false;
+
+export function initTouchHover(elementId) {
+  if (isTouchHoverInit) return;
+  isTouchHoverInit = true;
+  const style = document.createElement("style");
+  style.id = "touch-hover-style";
+  document.head.appendChild(style);
+  let shownId = null;
+
+  function show(id) {
+    if (id === shownId) return;
+    shownId = id;
+    if (!id) {
+      style.textContent = "";
+      return;
+    }
+    // Without the canvas id, so the look of a handle under the pointer (Canvas.razor) still wins.
+    const handle = `g.hoverable[id="${CSS.escape(id)}"] .linkhandle`;
+    style.textContent = `${handle} { opacity: 1; visibility: visible; pointer-events: visible; transition: opacity 0.15s ease 0.5s, visibility 0s linear 0.5s; }
+       ${handle} circle { fill: var(--linkhandle-fill); stroke: var(--linkhandle-line); stroke-width: 1px; }
+       ${handle} ellipse { stroke: none; stroke-width: 0; }
+       ${handle} path { stroke: var(--linkhandle-line); stroke-width: 1.2px; }`;
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse") return show(null);
+    const target = event.target;
+    if (document.getElementById(elementId)?.contains(target))
+      return show(target.closest("g.hoverable[id]")?.id ?? null);
+    if (!target.closest?.("[data-keeps-touch-hover]")) show(null);
+  }, true);
+  // A mouse that moves, not the events a browser makes up for a resting mouse when the page
+  // changes under it (Chromium sends a mouse "pointerover" as the long press menu opens).
+  document.addEventListener("pointermove", event => {
+    if (shownId && event.pointerType === "mouse" && (event.movementX || event.movementY)) show(null);
+  }, { capture: true, passive: true });
+}
+
 // Hover card of nodes and lines: the tiles carry no tooltip text; when the mouse rests on a
 // node or line hover group (id "<id>.n" or "<id>.l") for a moment, .NET builds that one item's
 // card (TooltipService.GetTooltipHtml) and it shows near the pointer, in one reused element.
-// A press, a key, the wheel, a drag or leaving the item hides it; touch never shows it.
+// A press, a key, the wheel, a drag or leaving the item hides it. A finger cannot rest over an
+// item without pressing it, so touch never shows this card: a long press shows the item's card
+// with its context menu instead (addLongPressListener asks tooltipTargetAt which item that is).
 const tooltipDelayMs = 600;
 const tooltipOffset = 14;
 // An open container larger than this on screen (px, its longer side) gets no card: the user is
@@ -545,6 +697,7 @@ const tooltipCanvasId = "canvas"; // The pointer is over no item
 
 let tooltipCleanup = null;
 let tooltipOwner = null;
+let tooltipTargetAt = null; // (pressed element, client x, y) => the id of the item whose card shows there, or null
 
 export function initTooltips(elementId, dotNetRef, token) {
   const svg = document.getElementById(elementId);
@@ -657,11 +810,22 @@ export function initTooltips(elementId, dotNetRef, token) {
     place();
   }
 
+  // The hover group of an element; off every item a container's name may still be under the
+  // pointer.
+  function hoverIdOf(element) {
+    const group = element?.closest?.("g.hoverable[id], g.hoverableedit[id]");
+    return group?.id && (group.id.endsWith(".n") || group.id.endsWith(".l")) ? group.id : tooltipCanvasId;
+  }
+
+  tooltipTargetAt = (element, x, y) => {
+    pointer = { x, y };
+    return restTarget(hoverIdOf(element))?.id ?? null;
+  };
+
   function onOver(event) {
-    if (event.pointerType !== "mouse" || event.buttons !== 0) return hide();
-    const group = event.target.closest?.("g.hoverable[id], g.hoverableedit[id]");
-    // Off every item a container's name may still be under the pointer.
-    const id = group?.id && (group.id.endsWith(".n") || group.id.endsWith(".l")) ? group.id : tooltipCanvasId;
+    // A pen held above the screen hovers like a mouse; a finger does not.
+    if (event.pointerType === "touch" || event.buttons !== 0) return hide();
+    const id = hoverIdOf(event.target);
     if (id === hoverId) return;
     hide();
     hoverId = id;
@@ -707,6 +871,7 @@ export function initTooltips(elementId, dotNetRef, token) {
     document.removeEventListener("keydown", hide);
     tooltipCleanup = null;
     tooltipOwner = null;
+    tooltipTargetAt = null;
   };
 }
 
