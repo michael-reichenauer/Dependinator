@@ -599,7 +599,8 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
   slow tap must not) and on the edit handles (the "+" link handle, resize, bend points): they
   are pressed to be dragged.
 - Browsers that send their own `contextmenu` for a long press (Android, Windows touch screens)
-  have it dropped: by its `pointerType`, and for a moment around our own (`longPressMenuUntil`,
+  have it dropped: by its `pointerType`, and for a moment after a finger went down and after
+  our own event (`longPressMenuUntil`,
   always a time and never "while the finger is down": a release that never arrives, because the
   pressed element was drawn anew and lost the pointer, would leave the mouse without its
   right-click). A pen's barrel button is a right-click, not a long press.

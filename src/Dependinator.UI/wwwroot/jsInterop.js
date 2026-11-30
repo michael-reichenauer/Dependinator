@@ -412,7 +412,8 @@ export function addMouseEventListener(elementId, eventName, instance, functionNa
     if (eventName == "contextmenu") {
       event.preventDefault();
       // A long press opens the menu itself (addLongPressListener); some browsers (Android,
-      // Windows touch screens) also send their own event for it, at their own time.
+      // Windows touch screens) also send their own event for it, at their own time: dropped by
+      // its pointer type, and for a moment after a finger went down or our own event was sent.
       if (event.pointerType === "touch" || Date.now() < longPressMenuUntil) return;
     }
 
@@ -506,6 +507,8 @@ export function addLongPressListener(elementId, instance, functionName) {
       isFired: false,
     };
     press.timer = setTimeout(fire, longPressDelayMs);
+    // A browser's own long press event can come before ours and without a pointer type.
+    longPressMenuUntil = Date.now() + longPressDelayMs + longPressNativeGuardMs;
   });
 
   element.addEventListener("pointermove", (event) => {
