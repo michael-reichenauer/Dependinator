@@ -610,8 +610,10 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
   fail at the first drifted pixel.
 - The "+" link handle is revealed by CSS `:hover`, which Safari sets on a touched element after
   a moment and keeps until the next touch elsewhere (as Michael's iPad behaved; not seen in a
-  cloud session), so before the long press menu a held finger showed it. The menu took that away (Michael, on the first test site): its full-screen
-  catcher comes up under the finger. So touch has its own hover for the handle, `initTouchHover`
+  cloud session, and Chromium's emulated finger sets no hover at all). Whether the long press
+  menu takes that hover away on the iPad is not known: Michael's report that the "+" was gone
+  on the first test site turned out to be edit mode being off. It is not relied on: the menu's
+  full-screen catcher comes up under the finger. So touch has its own hover for the handle, `initTouchHover`
   (jsInterop.js): the node a finger last pressed gets a stylesheet rule naming its hover group
   (as the line preview does, so it holds for tiles drawn anew), until a press elsewhere. A press
   on the menu or its catcher (`data-keeps-touch-hover`) keeps it: the handle is under the open

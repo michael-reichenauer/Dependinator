@@ -638,7 +638,8 @@ export function initLinePreview(elementId) {
 // Touch hover: a finger cannot hover, so the node a finger last pressed counts as hovered for
 // its drag-to-link handle (the "+" beside a node in edit mode, NodeSvg.LinkHandleSvg), which
 // the mouse reveals with :hover (Canvas.razor). The browser's own :hover of a pressed element
-// does not do: it moves to the context menu that a long press opens under the finger. One
+// is not to rely on: not every browser sets one for a finger, and the context menu of a long
+// press comes up under the finger. One
 // stylesheet rule names the node's hover group, so it also holds for tiles drawn anew. A press
 // anywhere else ends it, except on that context menu (data-keeps-touch-hover): closing the menu
 // leaves the handle to drag. The mouse ends it too (a touch screen with a mouse).
