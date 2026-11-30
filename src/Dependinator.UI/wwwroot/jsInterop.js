@@ -411,6 +411,9 @@ export function addMouseEventListener(elementId, eventName, instance, functionNa
     // Suppress the browser's native right-click menu so the app can show its own.
     if (eventName == "contextmenu") {
       event.preventDefault();
+      // A long press opens the menu itself (addLongPressListener); some browsers (Android,
+      // Windows touch screens) also send their own event for it, at their own time.
+      if (event.pointerType === "touch" || Date.now() < longPressMenuUntil) return;
     }
 
     const data = mouseEventData(eventName, event);
@@ -435,6 +438,68 @@ export function addMouseEventListener(elementId, eventName, instance, functionNa
   }
 
   document.getElementById(elementId).addEventListener(eventName, eventHandler)
+}
+
+// A long press is the touch screen's right-click: a finger (or a pen) held still on the canvas
+// for a moment sends a "contextmenu" event to .NET, with the press's position and target and the
+// item whose hover card a mouse resting there would show (TipId), since a finger cannot hover.
+// Safari on the iPad sends no contextmenu event of its own for a long press. A second finger
+// (a pinch), a release or a move (a drag) before the time is up is no long press.
+const longPressDelayMs = 500; // As long as a press can be and still be a click (PointerEventService.ClickTimeout)
+const longPressMaxMove = 10; // px a resting finger may drift
+const longPressNativeGuardMs = 700;
+let longPressMenuUntil = 0; // The browser's own contextmenu events are dropped until then
+
+export function addLongPressListener(elementId, instance, functionName) {
+  const element = document.getElementById(elementId);
+  const batcher = getInputBatcher(elementId);
+  const pointers = new Set();
+  let press = null; // The one finger down: { id, x, y, target, data, timer, isFired }
+
+  function cancel() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (press.isFired) longPressMenuUntil = Date.now() + longPressNativeGuardMs;
+    press = null;
+  }
+
+  function fire() {
+    if (!press) return;
+    press.isFired = true;
+    longPressMenuUntil = Infinity; // Until the finger is up, and a moment longer
+    press.data.TipId = tooltipTargetAt?.(press.target, press.x, press.y) ?? "";
+    flushInputBatch(batcher);
+    instance.invokeMethodAsync(functionName, press.data);
+  }
+
+  element.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") return;
+    if (event.isPrimary) pointers.clear(); // No other finger is down: forget any that never got its release
+    pointers.add(event.pointerId);
+    cancel();
+    if (pointers.size !== 1) return;
+    press = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      target: event.target,
+      data: pointerEventData("contextmenu", event),
+      isFired: false,
+    };
+    press.timer = setTimeout(fire, longPressDelayMs);
+  });
+
+  element.addEventListener("pointermove", (event) => {
+    if (!press || press.isFired || event.pointerId !== press.id) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > longPressMaxMove) cancel();
+  }, { passive: true });
+
+  function onUp(event) {
+    pointers.delete(event.pointerId);
+    if (press?.id === event.pointerId) cancel();
+  }
+  element.addEventListener("pointerup", onUp);
+  element.addEventListener("pointercancel", onUp);
 }
 
 export function addPointerEventListener(elementId, eventName, instance, functionName) {
@@ -535,7 +600,9 @@ export function initLinePreview(elementId) {
 // Hover card of nodes and lines: the tiles carry no tooltip text; when the mouse rests on a
 // node or line hover group (id "<id>.n" or "<id>.l") for a moment, .NET builds that one item's
 // card (TooltipService.GetTooltipHtml) and it shows near the pointer, in one reused element.
-// A press, a key, the wheel, a drag or leaving the item hides it; touch never shows it.
+// A press, a key, the wheel, a drag or leaving the item hides it. A finger cannot rest over an
+// item without pressing it, so touch never shows this card: a long press shows the item's card
+// with its context menu instead (addLongPressListener asks tooltipTargetAt which item that is).
 const tooltipDelayMs = 600;
 const tooltipOffset = 14;
 // An open container larger than this on screen (px, its longer side) gets no card: the user is
@@ -545,6 +612,7 @@ const tooltipCanvasId = "canvas"; // The pointer is over no item
 
 let tooltipCleanup = null;
 let tooltipOwner = null;
+let tooltipTargetAt = null; // (pressed element, client x, y) => the id of the item whose card shows there, or null
 
 export function initTooltips(elementId, dotNetRef, token) {
   const svg = document.getElementById(elementId);
@@ -657,11 +725,22 @@ export function initTooltips(elementId, dotNetRef, token) {
     place();
   }
 
+  // The hover group of an element; off every item a container's name may still be under the
+  // pointer.
+  function hoverIdOf(element) {
+    const group = element?.closest?.("g.hoverable[id], g.hoverableedit[id]");
+    return group?.id && (group.id.endsWith(".n") || group.id.endsWith(".l")) ? group.id : tooltipCanvasId;
+  }
+
+  tooltipTargetAt = (element, x, y) => {
+    pointer = { x, y };
+    return restTarget(hoverIdOf(element))?.id ?? null;
+  };
+
   function onOver(event) {
-    if (event.pointerType !== "mouse" || event.buttons !== 0) return hide();
-    const group = event.target.closest?.("g.hoverable[id], g.hoverableedit[id]");
-    // Off every item a container's name may still be under the pointer.
-    const id = group?.id && (group.id.endsWith(".n") || group.id.endsWith(".l")) ? group.id : tooltipCanvasId;
+    // A pen held above the screen hovers like a mouse; a finger does not.
+    if (event.pointerType === "touch" || event.buttons !== 0) return hide();
+    const id = hoverIdOf(event.target);
     if (id === hoverId) return;
     hide();
     hoverId = id;
@@ -707,6 +786,7 @@ export function initTooltips(elementId, dotNetRef, token) {
     document.removeEventListener("keydown", hide);
     tooltipCleanup = null;
     tooltipOwner = null;
+    tooltipTargetAt = null;
   };
 }
 

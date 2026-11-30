@@ -211,4 +211,44 @@ public class PointerEventServiceTests
         {
             PointerId = pointerId,
         };
+
+    // A finger held still opens the context menu (jsInterop.js sends the "contextmenu" event of a
+    // long press); lifting it then is no click on what is under it, however short the press
+    // looks here (over a slow connection its events can arrive close together).
+    [Fact]
+    public async Task LongPress_ShouldOpenTheContextMenu_AndItsReleaseShouldBeNoClick()
+    {
+        PointerEventService service = CreateService();
+        int clickCount = 0;
+        List<PointerEvent> menus = [];
+        service.Click += _ => clickCount++;
+        service.ContextMenu += menus.Add;
+
+        await service.PointerEventCallback(PointerEventAt("pointerdown", 100, 100, "touch"));
+        await service.MouseEventCallback(PointerEventAt("contextmenu", 100, 100, "touch") with { TipId = "abc.n" });
+        await service.PointerEventCallback(PointerEventAt("pointerup", 100, 100, "touch"));
+
+        PointerEvent menu = Assert.Single(menus);
+        Assert.True(menu.IsLongPress);
+        Assert.Equal("abc.n", menu.TipId);
+        Assert.Equal(0, clickCount);
+    }
+
+    // A mouse's right-click says nothing about its left button.
+    [Fact]
+    public async Task RightClick_ShouldNotBeALongPress()
+    {
+        PointerEventService service = CreateService();
+        int clickCount = 0;
+        List<PointerEvent> menus = [];
+        service.Click += _ => clickCount++;
+        service.ContextMenu += menus.Add;
+
+        await service.PointerEventCallback(PointerEventAt("pointerdown", 100, 100, "mouse"));
+        await service.MouseEventCallback(PointerEventAt("contextmenu", 100, 100, ""));
+        await service.PointerEventCallback(PointerEventAt("pointerup", 100, 100, "mouse"));
+
+        Assert.False(Assert.Single(menus).IsLongPress);
+        Assert.Equal(1, clickCount);
+    }
 }

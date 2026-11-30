@@ -5,7 +5,8 @@
 
 @* Right-click context menu on the diagram. Its items depend on what was right-clicked: a node
    (analyze, zoom, source, and in edit mode rename/delete), a line (analyze, hide), or the
-   canvas (fit, edit mode, and in edit mode add a node/note at that spot). *@
+   canvas (fit, edit mode, and in edit mode add a node/note at that spot). On a touch screen a
+   long press opens it, with the hover card of what the finger is on beside it. *@
 @if (contextMenuService.IsOpen)
 {
   @* Full-screen catcher: any click (or another right-click) elsewhere dismisses the menu. *@
@@ -13,6 +14,12 @@
        @oncontextmenu="Close" @oncontextmenu:preventDefault="true"></div>
 
   <div style="@CssPosition" data-testid="canvas-context-menu">
+    @if (contextMenuService.CardHtml is { } cardHtml)
+    {
+      <div class="dep-tooltip dep-tooltip-menu-card" style="@CardStyle" data-testid="context-menu-card">
+        @((MarkupString)cardHtml)
+      </div>
+    }
     <MudPaper Elevation="8" Class="@($"{MenuClass} py-1")" Style="min-width:190px;">
       <MudList T="string" Dense="true">
         @switch (contextMenuService.Target)
@@ -201,21 +208,29 @@
 
   // The menu is anchored via fixed positioning at the click's viewport coordinates. Near the
   // right or bottom edge it opens towards the left/top instead, so it never runs off screen.
+  bool IsOpeningLeft => contextMenuService.ScreenPos.X > screenService.SvgRect.Width * 0.7;
+
+  bool IsOpeningUp => contextMenuService.ScreenPos.Y > screenService.SvgRect.Height * 0.6;
+
   string CssPosition
   {
     get
     {
       var pos = contextMenuService.ScreenPos;
       var view = screenService.SvgRect;
-      var horizontal = pos.X > view.Width * 0.7
+      var horizontal = IsOpeningLeft
           ? FormattableString.Invariant($"right:{Math.Max(0, view.Width - pos.X):0.##}px;")
           : FormattableString.Invariant($"left:{pos.X:0.##}px;");
-      var vertical = pos.Y > view.Height * 0.6
+      var vertical = IsOpeningUp
           ? FormattableString.Invariant($"bottom:{Math.Max(0, view.Height - pos.Y):0.##}px;")
           : FormattableString.Invariant($"top:{pos.Y:0.##}px;");
       return $"position:fixed;{horizontal}{vertical}z-index:1400;";
     }
   }
+
+  // A long press's card, placed against the menu's box (MenuCardPlacement).
+  string CardStyle => MenuCardPlacement.GetStyle(
+      contextMenuService.ScreenPos, screenService.SvgRect.Width, IsOpeningLeft, IsOpeningUp);
 
   void Close() => contextMenuService.Close();
 

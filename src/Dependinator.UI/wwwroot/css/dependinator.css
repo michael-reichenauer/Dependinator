@@ -2042,6 +2042,15 @@ button.dep-rules__node:hover {
     display: none;
 }
 
+/* The same card with the context menu a long press opened (ContextMenu.razor), placed against
+   the menu's box (MenuCardPlacement). */
+.dep-tooltip.dep-tooltip-menu-card {
+    position: absolute;
+    z-index: auto;
+    width: max-content;
+    max-width: min(320px, calc(100vw - 16px));
+}
+
 .dep-tt-head {
     display: flex;
     gap: 8px;

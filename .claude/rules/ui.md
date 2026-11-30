@@ -575,6 +575,35 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
   parse from one the user edited there (it would need an edit stamp in the cloud document), and
   a conditional push (If-Match) for two devices pushing at the same moment.
 
+## Touch: a long press is hover and right-click (Nov 30 2026)
+
+- A finger cannot hover, and Safari on the iPad sends no `contextmenu` event for a long press
+  (the canvas also prevents the default of every touch event). So `addLongPressListener`
+  (jsInterop.js) times the press itself: one finger or pen down for 500 ms (the same as
+  `PointerEventService.ClickTimeout`, so a press is a click or a long press, never both) within
+  10 px sends a "contextmenu" event with `PointerType` and `TipId`, the item whose hover card a
+  mouse resting there would show (`tooltipTargetAt`, the hover card's own rules: an open
+  container's name or header, no card for a large open container). `ContextMenuService.Open`
+  renders that card beside the menu (`CardHtml`, placed by `MenuCardPlacement`: beside the menu,
+  above or below it when the screen is too narrow). A right-click gets no card: the mouse has
+  shown it. Michael asked for a way to hover on the iPad and for the menus; one gesture for both
+  was Claude's proposal, like the preview iPadOS shows with its own context menus.
+- The finger is still down when the menu opens (`InteractionService.isLongPressHeld`): while it
+  rests, its moves do nothing, and once it is 10 px away the menu closes and the move is handled
+  as the drag it is. So "hold, then drag" still moves a node or pans.
+- A long press opens nothing while placing or selecting an area (a right-click cancels those, a
+  slow tap must not) and on the edit handles (the "+" link handle, resize, bend points): they
+  are pressed to be dragged.
+- Browsers that send their own `contextmenu` for a long press (Android, Windows touch screens)
+  have it dropped: by its `pointerType`, and for a moment around our own (`longPressMenuUntil`).
+- The "+" link handle shows on touch through CSS `:hover`, which Safari sets on the touched
+  element and keeps until the next touch elsewhere. Closing a long press's menu is a touch
+  elsewhere (the full-screen catcher), so the handle may need a tap on the node afterwards.
+- Tests: Chromium takes real touch events from the DevTools protocol
+  (`Input.dispatchTouchEvent`, `LongPressTests`); Firefox and WebKit have no way to hold a
+  finger down in Playwright, so those tests return early there. Not tried on a real iPad from a
+  cloud session: Michael checks on the PR's test site.
+
 ## iPad home-screen web app (Nov 2026)
 
 - iPadOS 26 draws a foggy "scroll edge" blur over the top ~100px of a home-screen web app (the
