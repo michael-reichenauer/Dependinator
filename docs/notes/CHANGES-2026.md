@@ -259,6 +259,13 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   file's line breaks, and an open container larger than 400 px on screen gets no card (`data-open`),
   since the user is then looking at its children; resting on its name, or on an open type card's
   header (`data-tip-label`, `data-header-height`), still shows it.
+  Nov 30: a line's card says what its links are instead of listing the first three by name,
+  which said nothing about a line of hundreds (Michael's remark). The links are grouped by where
+  they start and end, at the first level where they differ, the largest group first with its
+  count ("Diagrams → Utils 346", five rows, then "+ 17 more (383 links)"; `LinkGroups`); a line
+  of a few links still lists them. A stub's card lists the places outside its container that
+  its links come from or go to ("Used by Demo.UI (dll) 30, Demo.Lsp (exe) 17") and ends with
+  "Click to show these lines", since nothing on a stub said it can be clicked.
 - **Go to marks the node instead of selecting it (Nov 13).** Search, the dependency explorer,
   the breadcrumb, Ask and rule links, the problems, hidden nodes and path lists, notes, share links,
   the tour and VS Code following the editor used to select the node they went to, which dropped
