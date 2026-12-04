@@ -9,6 +9,8 @@ with the next official release.
 
 ## [Unreleased]
 
+## [v0.97.485788] - 2026-12-04
+
 ### New
 
 - On a touch screen such as an iPad, a finger held on a node, a line or the canvas opens its context menu, with the hover card of the node or line beside it; dragging the held finger away closes the menu and moves the node or pans as before
