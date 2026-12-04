@@ -9,6 +9,21 @@ with the next official release.
 
 ## [Unreleased]
 
+## [v0.97.485788] - 2026-12-04
+
+### New
+
+- On a touch screen such as an iPad, a finger held on a node, a line or the canvas opens its context menu, with the hover card of the node or line beside it; dragging the held finger away closes the menu and moves the node or pans as before
+
+### Improved
+
+- A line's hover card now sums up its links, grouped by where they start and end with the largest group first, where it named only the first three; a line of a few links still lists them
+- A stub's hover card now lists where its lines come from or go to, with counts, and says that a click shows these lines
+
+### Fixed
+
+- The Dependinator view in VS Code shows no black circle while it starts: its loading ring appears only when the start takes a while, and follows the dark theme
+
 ## [v0.96.471272] - 2026-11-24
 
 ### Improved

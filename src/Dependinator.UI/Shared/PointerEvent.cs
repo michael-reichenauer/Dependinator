@@ -42,7 +42,14 @@ public record PointerEvent
     // animation frame); 0 for non-batched sources (e.g. pinch-synthesized wheel events).
     public int WheelTicks { get; init; }
 
+    // A long press's "contextmenu" event (addLongPressListener in jsInterop.js): the element id of
+    // the item whose hover card a mouse resting there would show, "" for none.
+    public string TipId { get; init; } = "";
+
     public bool IsLeftButton => Buttons == LeftMouseBtn;
+
+    // A finger or a pen held still, the touch screen's right-click, and not a mouse's right button.
+    public bool IsLongPress => Type == "contextmenu" && PointerType is "touch" or "pen";
 
     // How many zoom steps this wheel event represents: a coalesced event applies one step per
     // dropped tick so fast wheel spins keep their speed despite the per-frame batching.

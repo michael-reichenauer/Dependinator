@@ -1,3 +1,6 @@
+/* The progress ring shown until Blazor has started. Both pages that hold its markup must link
+   this file: index.html and the VS Code webview (Dependinator.VsCodeExt/src/webview.ts).
+   Without these rules the svg is drawn at its default size with black filled circles. */
 .loading-progress {
     position: relative;
     display: block;
@@ -23,10 +26,38 @@
 .loading-progress-text {
     position: absolute;
     text-align: center;
+    font-family: Roboto, Helvetica, Arial, sans-serif;
     font-weight: bold;
     inset: calc(20vh + 3.25rem) 0 auto 0.2rem;
 }
 
 .loading-progress-text:after {
     content: var(--blazor-load-percentage-text, "Loading");
+}
+
+/* A start that takes well under a second (the usual one in the VS Code webview, where the files
+   are local) shows only the background; the ring fades in when loading takes longer. */
+.loading-progress,
+.loading-progress-text {
+    animation: loading-progress-appear 0.25s ease-in 0.8s backwards;
+}
+
+@keyframes loading-progress-appear {
+    from {
+        opacity: 0;
+    }
+}
+
+/* The dark theme's background is painted before Blazor starts (data-theme on the root element,
+   see the inline script of the two pages), so the ring follows it. */
+:root[data-theme="dark"] .loading-progress circle:first-child {
+    stroke: #34373c;
+}
+
+:root[data-theme="dark"] .loading-progress circle:last-child {
+    stroke: #4a9be8;
+}
+
+:root[data-theme="dark"] .loading-progress-text {
+    color: #d5d6d8;
 }

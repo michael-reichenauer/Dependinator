@@ -259,6 +259,24 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   file's line breaks, and an open container larger than 400 px on screen gets no card (`data-open`),
   since the user is then looking at its children; resting on its name, or on an open type card's
   header (`data-tip-label`, `data-header-height`), still shows it.
+  Nov 30: a line's card says what its links are instead of listing the first three by name,
+  which said nothing about a line of hundreds (Michael's remark). The links are grouped by where
+  they start and end, at the first level where they differ, the largest group first with its
+  count ("Diagrams → Utils 346", five rows, then "+ 17 more (383 links)"; `LinkGroups`); a line
+  of a few links still lists them. A stub's card lists the places outside its container that
+  its links come from or go to ("Used by Demo.UI (dll) 30, Demo.Lsp (exe) 17") and ends with
+  "Click to show these lines", since nothing on a stub said it can be clicked.
+- **A long press on a touch screen (Nov 30).** On the iPad there is no hover and no right-click,
+  so the hover cards and the context menus could not be reached (Michael's question). A finger
+  held still for half a second on a node, a line or the canvas now opens the context menu a
+  right-click opens there, with the hover card of the item beside it, as iPadOS shows a preview
+  with its own context menus. Dragging the held finger away closes the menu and goes on as the
+  drag it is (moving the node, panning); a second finger (a pinch), a tap and a press on an edit
+  handle open nothing. Safari on the iPad sends no `contextmenu` event for a long press, so the
+  page times it itself (`addLongPressListener` in jsInterop.js, `PointerEvent.IsLongPress`,
+  `MenuCardPlacement`). A pen held above the screen (Apple Pencil hover) shows the hover card
+  like a mouse. In edit mode the node a finger pressed keeps its "+" link handle until a touch
+  elsewhere, also after its menu is closed (`initTouchHover`).
 - **Go to marks the node instead of selecting it (Nov 13).** Search, the dependency explorer,
   the breadcrumb, Ask and rule links, the problems, hidden nodes and path lists, notes, share links,
   the tour and VS Code following the editor used to select the node they went to, which dropped

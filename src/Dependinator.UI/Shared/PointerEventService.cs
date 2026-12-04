@@ -75,6 +75,7 @@ class PointerEventService : IPointerEventService, IDisposable
         var objRef = reference;
         await jSInterop.Call("addMouseEventListener", "svgcanvas", "wheel", objRef, nameof(MouseEventCallback));
         await jSInterop.Call("addMouseEventListener", "svgcanvas", "contextmenu", objRef, nameof(MouseEventCallback));
+        await jSInterop.Call("addLongPressListener", "svgcanvas", objRef, nameof(MouseEventCallback));
         await jSInterop.Call(
             "addPointerEventListener",
             "svgcanvas",
@@ -114,6 +115,10 @@ class PointerEventService : IPointerEventService, IDisposable
                 OnMouseWheelEvent(e);
                 break;
             case "contextmenu":
+                // A long press is over as a click, whenever its finger is lifted (over a slow
+                // connection the press can look shorter here than it was in the browser).
+                if (e.IsLongPress)
+                    pointerDownTime = DateTime.MinValue;
                 ContextMenu?.Invoke(e);
                 break;
         }

@@ -44,6 +44,16 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   `LineStub.GetDirection` turns one aside when a sibling line leaves the same anchor that way.
   The length is in the container's units (so the two stubs between neighbours stay apart at the
   layout's 60-unit gap) within pixel limits.
+- **Line and stub hover cards (Nov 30 2026, Michael).** A line's card groups its links
+  (`LinkGroups`): each side by the children of its ends' common ancestor, a child with over 90%
+  of the links opened in turn (one stray link to a `System` polyfill left Demo.UI → Demo.Core as
+  "Diagrams → Demo 779"). The first three links by name, as before, said nothing about a line of
+  hundreds. A stub's card lists the far places instead of pairs: by where they branch off from
+  the stub's own ancestors (other projects, sibling namespaces, each external library, never
+  "Externals" or the stub's own solution), or inside the one other part they are all in, named in
+  the heading ("Uses in Demo.UI.Shared"). "Click to show these lines" is shown only when a click
+  does that: a drawn stub (`LineStub.IsStub` with the shown path), not selected or explored, no
+  cycles shown.
 - **A selected stub's lines (Nov 13, Michael).** Selecting a stub draws that stub's lines end
   to end: what uses the node from outside its container, or what it uses outside, not the lines
   of the node's other stub. `RepLineService.Sync` takes a `LineReveal` (from
@@ -564,6 +574,57 @@ other code, a lazy layout, shifted line numbers), so the model carries a mark in
 - Not built (possible follow-ups): telling a cloud copy that changed only by another device's
   parse from one the user edited there (it would need an edit stamp in the cloud document), and
   a conditional push (If-Match) for two devices pushing at the same moment.
+
+## Touch: a long press is hover and right-click (Nov 30 2026)
+
+- A finger cannot hover, and Safari on the iPad sends no `contextmenu` event for a long press
+  (the canvas also prevents the default of every touch event). So `addLongPressListener`
+  (jsInterop.js) times the press itself: one finger or pen down for 500 ms (the same as
+  `PointerEventService.ClickTimeout`, so a press is a click or a long press, never both) within
+  10 px sends a "contextmenu" event with `PointerType` and `TipId`, the item whose hover card a
+  mouse resting there would show (`tooltipTargetAt`, the hover card's own rules: an open
+  container's name or header, no card for a large open container). The event is for what is
+  under the finger when the time is up (`elementFromPoint` at its last position), not for the
+  pressed element: the view can have moved since (the finger's own drift pans it, a go to can
+  still be flying). `ContextMenuService.Open`
+  renders that card beside the menu (`CardHtml`, placed by `MenuCardPlacement`: beside the menu,
+  above or below it when the screen is too narrow; by the largest widths, since it is placed in
+  the menu's own render, and `keepInViewport` moves a card that reaches past the top or bottom
+  back in once it is drawn). A right-click gets no card: the mouse has shown it. Michael asked for a way to hover on the iPad and for the menus; one gesture for both
+  was Claude's proposal, like the preview iPadOS shows with its own context menus.
+- The finger is still down when the menu opens (`InteractionService.isLongPressHeld`): while it
+  rests, its moves do nothing, and once it is 10 px away the menu closes and the move is handled
+  as the drag it is. So "hold, then drag" still moves a node or pans.
+- A long press opens nothing while placing or selecting an area (a right-click cancels those, a
+  slow tap must not) and on the edit handles (the "+" link handle, resize, bend points): they
+  are pressed to be dragged.
+- Browsers that send their own `contextmenu` for a long press (Android, Windows touch screens)
+  have it dropped: by its `pointerType`, and for a moment after a finger went down and after
+  our own event (`longPressMenuUntil`,
+  always a time and never "while the finger is down": a release that never arrives, because the
+  pressed element was drawn anew and lost the pointer, would leave the mouse without its
+  right-click). A pen's barrel button is a right-click, not a long press.
+- A resting finger's drift starts a pan, or a move of a selected node in edit mode, before the
+  menu opens (as a tap's drift always did); the release ends it as usual, with the menu open.
+  Refusing the menu while a node move is under way would make a long press on a selected node
+  fail at the first drifted pixel.
+- The "+" link handle is revealed by CSS `:hover`, which Safari sets on a touched element after
+  a moment and keeps until the next touch elsewhere (as Michael's iPad behaved; not seen in a
+  cloud session, and Chromium's emulated finger sets no hover at all). Whether the long press
+  menu takes that hover away on the iPad is not known: Michael's report that the "+" was gone
+  on the first test site turned out to be edit mode being off. It is not relied on: the menu's
+  full-screen catcher comes up under the finger. So touch has its own hover for the handle, `initTouchHover`
+  (jsInterop.js): the node a finger last pressed gets a stylesheet rule naming its hover group
+  (as the line preview does, so it holds for tiles drawn anew), until a press elsewhere. A press
+  on the menu or its catcher (`data-keeps-touch-hover`) keeps it: the handle is under the open
+  menu's catcher, so closing the menu with a tap leaves it to drag. A mouse press or a real
+  mouse move ends it; not `pointerover`, which Chromium also sends for a resting mouse when the
+  menu comes up under it (it cleared the rule at once in the emulated run). The handle's quiet
+  colors are the canvas's `--linkhandle-fill` and `--linkhandle-line`, for both rules.
+- Tests: Chromium takes real touch events from the DevTools protocol
+  (`Input.dispatchTouchEvent`, `LongPressTests`); Firefox and WebKit have no way to hold a
+  finger down in Playwright, so those tests return early there. Not tried on a real iPad from a
+  cloud session: Michael checks on the PR's test site.
 
 ## iPad home-screen web app (Nov 2026)
 

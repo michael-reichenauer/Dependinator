@@ -86,6 +86,16 @@ class InteractionService(
     // also select whatever node the pointer was released on.
     bool suppressNextClick = false;
 
+    // A long press opened the context menu and its finger is still down: the finger resting
+    // moves nothing, and dragging it away closes the menu and goes on as the drag it is (moving
+    // the node, panning), as on the iPad's home screen. Where the finger was when the menu opened.
+    bool isLongPressHeld = false;
+    Pos longPressClient = Pos.None;
+    Pos pointerClient = Pos.None;
+
+    // How far (px) a finger must move from where its long press opened the menu to be a drag.
+    const double LongPressDragThreshold = 10;
+
     // Press position in viewport (client) coords, the coordinate space of the link-drag
     // preview overlay. Client coords are used because pointer capture retargets events to the
     // pressed element, which makes e.OffsetX/Y unreliable during a drag (existing drags only
@@ -321,6 +331,16 @@ class InteractionService(
 
     void OnContextMenu(PointerEvent e)
     {
+        if (e.IsLongPress)
+        {
+            if (!CanLongPressOpenMenu(e))
+                return;
+            isLongPressHeld = true;
+            longPressClient = pointerClient;
+            contextMenuService.Open(e);
+            return;
+        }
+
         // A right-click cancels any in-progress placement gesture instead of opening the menu.
         if (areaSelectionService.IsArmed || areaSelectionService.IsSelecting)
         {
@@ -350,6 +370,19 @@ class InteractionService(
         }
 
         contextMenuService.Open(e);
+    }
+
+    // A finger held still opens the menu, but not in the middle of something else: while
+    // placing or selecting an area a hold is a slow tap (a right-click cancels those, a hold
+    // must not), and a handle is pressed to be dragged.
+    bool CanLongPressOpenMenu(PointerEvent e)
+    {
+        if (IsPlacementMode || isAreaSelecting || manualEditService.IsLinkDragActive)
+            return false;
+        if (isResizingSelectedNode || isDraggingSelectedLinePoint || isDraggingLineLabel || isDraggingLink)
+            return false;
+        var pressedId = PointerId.Parse(e.TargetId);
+        return !pressedId.IsLinkHandle && !pressedId.IsResize && !pressedId.IsLinePoint && !pressedId.IsLineMidPoint;
     }
 
     void OnMouseWheel(PointerEvent e)
@@ -541,6 +574,8 @@ class InteractionService(
         isDraggingLineLabel = false;
         lineEditService.EndLabelMove();
         isDraggingLink = false;
+        isLongPressHeld = false;
+        pointerClient = new Pos(e.ClientX, e.ClientY);
 
         // Shift+press starts a rubber band that selects the nodes inside it (a Shift+click
         // without a real drag is too small to count and still toggles the clicked node).
@@ -591,6 +626,18 @@ class InteractionService(
     {
         if (!e.IsLeftButton)
             return;
+
+        pointerClient = new Pos(e.ClientX, e.ClientY);
+        if (isLongPressHeld)
+        {
+            if (
+                Math.Abs(e.ClientX - longPressClient.X) <= LongPressDragThreshold
+                && Math.Abs(e.ClientY - longPressClient.Y) <= LongPressDragThreshold
+            )
+                return;
+            isLongPressHeld = false;
+            contextMenuService.Close();
+        }
 
         if (isAreaSelecting)
         {
@@ -732,6 +779,7 @@ class InteractionService(
         // lit, so a repaint between press and release took the click away from such a line. The
         // click's target is already in this event, so the repaint now comes too late to matter.
         highlightService.Clear();
+        isLongPressHeld = false;
         if (isAreaSelecting)
         {
             isAreaSelecting = false;

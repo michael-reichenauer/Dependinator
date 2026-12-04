@@ -6,7 +6,8 @@ using Xunit.Abstractions;
 namespace Dependinator.E2E.Tests.Ui;
 
 // The hover card of a node or line (TooltipService, initTooltips in jsInterop.js): the tiles carry
-// no tooltip, and the card is built only when the mouse rests on an item; a key hides it.
+// no tooltip, and the card is built only when the mouse rests on an item; a key hides it. A stub's
+// card lists the places its lines go to and says that a click shows them.
 public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
 {
     ILocator Card => Page.GetByTestId("diagram-tooltip");
@@ -35,5 +36,24 @@ public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
         await Page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 2);
         await Expect(Card).ToBeVisibleAsync();
         await Expect(Card).ToContainTextAsync("Method in Demo.UI.Main");
+    }
+
+    [E2EFact]
+    public async Task RestingOnAStub_ShouldListItsPlaces_AndSayThatAClickShowsItsLines()
+    {
+        await App.GotoMainPageAsync();
+
+        // Demo.Core.CloudSync is used from other assemblies (Demo.Lsp, Demo.Web and Demo.UI), so
+        // it has a stub into it: the line between its container's edge and itself, drawn short.
+        await App.NavigateToNodeWithoutSelectingAsync("Demo.Core.CloudSync");
+        ILocator stub = App.Line("Demo.Core", "Demo.Core.CloudSync");
+        await Expect(stub.Locator("xpath=..").Locator("circle.line-stub-ring")).ToHaveCountAsync(1);
+
+        await App.HoverLineAsync(stub);
+        await Expect(Card).ToBeVisibleAsync();
+        await Expect(Card).ToContainTextAsync("outside Core→CloudSync");
+        await Expect(Card).ToContainTextAsync("Used by");
+        await Expect(Card).ToContainTextAsync("Demo.UI (dll)");
+        await Expect(Card).ToContainTextAsync("Click to show these lines");
     }
 }
