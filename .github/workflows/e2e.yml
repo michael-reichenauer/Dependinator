@@ -188,7 +188,9 @@ jobs:
               "https://github.com/Azure/azure-functions-core-tools/releases/download/$version/Azure.Functions.Cli.linux-x64.$version.zip" || return 1
             rm -rf ~/func-new
             unzip -q /tmp/func.zip -d ~/func-new || return 1
-            chmod +x ~/func-new/func ~/func-new/gozip
+            # (The zip keeps no executable bits; gozip is only in some versions)
+            chmod +x ~/func-new/func
+            [ ! -f ~/func-new/gozip ] || chmod +x ~/func-new/gozip
           }
 
           if [ "${{ steps.func-cache.outputs.cache-hit }}" != "true" ]; then
