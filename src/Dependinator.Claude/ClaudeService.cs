@@ -282,15 +282,12 @@ class ClaudeService(IClaudeApiKeyProvider apiKeyProvider, IModelToolsServer? mod
     public Task<Result<int>> CountUncommittedChangesAsync(string codeFolder) =>
         GitStatus.CountUncommittedChangesAsync(codeFolder);
 
-    // Anthropic's own sentence from an error's body ({"error": {"message": ...}}), which the SDK
-    // puts after the status code in its message; the whole message when there is none.
+    // Anthropic's own sentence from an error's body ({"error": {"message": ...}}); the SDK's
+    // whole message (status code, sentence, path and error type) when the body has none.
     static string ApiMessage(AnthropicApiException e)
     {
-        var start = e.Message.IndexOf('{');
-        if (start < 0)
-            return e.Message;
         var message = Result.Catch(() =>
-            JsonDocument.Parse(e.Message[start..]).RootElement.GetProperty("error").GetProperty("message").GetString()
+            JsonDocument.Parse(e.ResponseBody).RootElement.GetProperty("error").GetProperty("message").GetString()
             ?? throw new JsonException("No message")
         );
         return message is string text ? text : e.Message;

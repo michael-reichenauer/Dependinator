@@ -147,24 +147,74 @@ jobs:
           key: ${{ steps.install.outputs.key }}
 
       # ./scripts/e2e -s starts the cloud-sync stack itself but needs these tools on the runner.
+      # Azure Functions Core Tools is a 440 MB package on packages.microsoft.com, and that download
+      # timed out in five attempts of a release in a row (Dec 7 2026), which nothing but waiting
+      # could get past. So the installed tools are kept in a cache, renewed each month, and a new
+      # copy is fetched from the apt feed and, when that fails, from the tool's GitHub release. When
+      # both fail, an older cached copy will do.
+      - name: Azure Functions Core Tools cache key
+        if: inputs.sync
+        id: func-key
+        run: echo "key=func-tools-4-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Azure Functions Core Tools
+        if: inputs.sync
+        id: func-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/func-tools
+          key: ${{ steps.func-key.outputs.key }}
+          restore-keys: func-tools-4-
+
       - name: Install Azure Functions Core Tools + Azurite (sync tests)
         if: inputs.sync
+        id: func-install
         run: |
           # Azurite is a pure-Node package — reliable via npm.
           npm install -g azurite
-          # Azure Functions Core Tools: install from the Microsoft apt feed. (The npm
-          # package downloads a binary from a CDN during install, which is flaky on CI.)
-          if ! command -v func >/dev/null; then
+
+          from_apt() {
+            sudo apt-get -o Acquire::Retries=3 install -y azure-functions-core-tools-4 || return 1
+            cp -a /usr/lib/azure-functions-core-tools-4 ~/func-new
+          }
+          # The same version as a zip from the tool's GitHub release (the package's 4.17.0-1 is
+          # the release 4.17.0).
+          from_github() {
+            local version
+            version="$(apt-cache policy azure-functions-core-tools-4 | sed -n 's/^ *Candidate: \([0-9.]*\).*/\1/p')"
+            [ -n "$version" ] || { echo "The apt feed names no version of the tools"; return 1; }
+            echo "::warning::The apt feed's download failed, fetching Azure Functions Core Tools $version from GitHub"
+            curl -fsSL --retry 3 --retry-all-errors -o /tmp/func.zip \
+              "https://github.com/Azure/azure-functions-core-tools/releases/download/$version/Azure.Functions.Cli.linux-x64.$version.zip" || return 1
+            rm -rf ~/func-new
+            unzip -q /tmp/func.zip -d ~/func-new || return 1
+            # (The zip keeps no executable bits; gozip is only in some versions)
+            chmod +x ~/func-new/func
+            [ ! -f ~/func-new/gozip ] || chmod +x ~/func-new/gozip
+          }
+
+          if [ "${{ steps.func-cache.outputs.cache-hit }}" != "true" ]; then
             sudo apt-get update
-            if ! sudo apt-get install -y azure-functions-core-tools-4; then
-              # Runner is missing the Microsoft package feed — add it and retry.
-              wget -q "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -O /tmp/pmc.deb
-              sudo dpkg -i /tmp/pmc.deb
-              sudo apt-get update
-              sudo apt-get install -y azure-functions-core-tools-4
+            if from_apt || from_github; then
+              rm -rf ~/func-tools
+              mv ~/func-new ~/func-tools
+              echo "fetched=true" >> "$GITHUB_OUTPUT"
+            elif [ -x ~/func-tools/func ]; then
+              echo "::warning::Azure Functions Core Tools could not be downloaded, using the older cached copy"
+            else
+              echo "::error::Azure Functions Core Tools could not be downloaded and no cached copy exists"
+              exit 1
             fi
           fi
-          func --version
+          echo "$HOME/func-tools" >> "$GITHUB_PATH"
+          ~/func-tools/func --version
+
+      - name: Save Azure Functions Core Tools
+        if: inputs.sync && steps.func-install.outputs.fetched == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/func-tools
+          key: ${{ steps.func-key.outputs.key }}
 
       # ./scripts/e2e starts Dependinator.Web itself (test mode, embedded demo model) and stops it
       # afterwards. -r re-runs the failed tests with tracing for the artifact below.

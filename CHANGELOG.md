@@ -9,6 +9,12 @@ with the next official release.
 
 ## [Unreleased]
 
+## [v0.98.490079] - 2026-12-07
+
+### Improved
+
+- The packages Dependinator is built on are up to date, among them one in the VS Code extension with a fix for a low-severity security advisory
+
 ## [v0.97.485788] - 2026-12-04
 
 ### New
