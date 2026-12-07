@@ -844,7 +844,10 @@ export class ModelBuilder {
         // (A place in node_modules has the installed packages, which are no aliases)
         const places = (options.paths?.["*"] ?? []).filter(place => !place.split(/[\\/]/).includes("node_modules"));
         return places.some(place => {
-            const target = path.resolve(baseDir, place.replace("*", first));
+            // (A place has at most one "*", as TypeScript itself requires: error TS5062)
+            const star = place.indexOf("*");
+            const folder = star < 0 ? place : place.slice(0, star) + first + place.slice(star + 1);
+            const target = path.resolve(baseDir, folder);
             return fs.existsSync(target) || SourceExtensions.some(extension => fs.existsSync(target + extension));
         });
     }
