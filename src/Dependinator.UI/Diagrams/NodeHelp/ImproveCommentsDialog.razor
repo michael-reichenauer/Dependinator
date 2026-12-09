@@ -278,7 +278,7 @@
   // The prompt the main button uses: the one copied for your AI chat where that is the button.
   async Task ShowPromptAsync() =>
     await PromptDialog.ShowAsync(dialogService,
-      Runner?.Source is AiSource.Chat ? GetPrompt(isBelow, await aiService.GetCopyTargetAsync()) : Prompt());
+      Runner?.Source is AiSource.Chat ? GetPrompt(depth, await aiService.GetCopyTargetAsync()) : Prompt());
 
   static string Count(int count, string one, string many) => count == 1 ? $"1 {one}" : $"{count:N0} {many}";
 
