@@ -12,7 +12,7 @@ using ParsedNode = Dependinator.Core.Parsing.Node;
 
 namespace Dependinator.UI.Tests.Diagrams.NodeHelp;
 
-// Improve Comments: which nodes a run comments (the chosen ones, or everything inside them, that
+// Improve Comments: which nodes a run comments (the chosen ones, their children too, or everything inside them, that
 // the parser reads a comment for), and the prompt that asks Claude Code to write the comments.
 public class CommentsPromptTests
 {
@@ -54,17 +54,69 @@ public class CommentsPromptTests
     }
 
     [Fact]
-    public void Targets_ShouldBeTheNodesNamespacesAndTypes_AndWithIsBelowEverythingInside()
+    public void Targets_ShouldBeTheNodesNamespacesAndTypes_AndWithAllEverythingInside()
     {
         using var model = modelMgr.UseModel();
         var (app, parsing) = Setup(model);
 
-        Assert.Empty(CommentsPrompt.Targets([app], isBelow: false));
-        Assert.Equal(["Parsing"], CommentsPrompt.Targets([parsing], isBelow: false).Select(n => n.Name));
+        Assert.Empty(CommentsPrompt.Targets([app], CommentsDepth.Node));
+        Assert.Equal(["Parsing"], CommentsPrompt.Targets([parsing], CommentsDepth.Node).Select(n => n.Name));
         Assert.Equal(
             ["Model", "Model.Node", "Parsing", "Parsing.Lexer", "Parsing.Parser"],
-            CommentsPrompt.Targets([app, parsing], isBelow: true).Select(n => n.Name)
+            CommentsPrompt.Targets([app, parsing], CommentsDepth.All).Select(n => n.Name)
         );
+    }
+
+    [Fact]
+    public void Targets_ShouldWithChildrenBeTheNodesAndTheirDirectChildrenOnly()
+    {
+        using var model = modelMgr.UseModel();
+        var (app, parsing) = Setup(model);
+
+        Assert.Equal(["Model", "Parsing"], CommentsPrompt.Targets([app], CommentsDepth.Children).Select(n => n.Name));
+        // A type's members have no comment to improve here.
+        Assert.Equal(
+            ["Parsing", "Parsing.Lexer", "Parsing.Parser"],
+            CommentsPrompt.Targets([parsing], CommentsDepth.Children).Select(n => n.Name)
+        );
+        Assert.Equal(
+            ["Model", "Parsing", "Parsing.Lexer", "Parsing.Parser"],
+            CommentsPrompt.Targets([app, parsing], CommentsDepth.Children).Select(n => n.Name)
+        );
+    }
+
+    // The diagram shows a pass-through namespace's children in its place, so they are children
+    // too, beside the namespace itself, whose comment is in the code all the same.
+    [Fact]
+    public void Targets_ShouldWithChildrenStepThroughAPassThroughChild()
+    {
+        using var model = modelMgr.UseModel();
+        var (app, parsing) = Setup(model);
+        parsing.IsPassThrough = true;
+
+        Assert.Equal(
+            ["Model", "Parsing", "Parsing.Lexer", "Parsing.Parser"],
+            CommentsPrompt.Targets([app], CommentsDepth.Children).Select(n => n.Name)
+        );
+    }
+
+    [Fact]
+    public void HasChildrenScope_ShouldBeTrueOnlyWhereTheChildrenDifferFromTheOtherTwoChoices()
+    {
+        using var model = modelMgr.UseModel();
+        var (app, parsing) = Setup(model);
+        var modelNs = app.Children.Single(n => n.Name == "Model");
+
+        Assert.True(CommentsPrompt.HasChildrenScope([app]));
+        // A namespace of plain types: its children are everything inside it.
+        Assert.False(CommentsPrompt.HasChildrenScope([parsing]));
+        // A type with members only: nothing more than the type itself.
+        Assert.False(CommentsPrompt.HasChildrenScope([parsing.Children[0]]));
+
+        // With both namespaces passed through, the project's children are all there is.
+        parsing.IsPassThrough = true;
+        modelNs.IsPassThrough = true;
+        Assert.False(CommentsPrompt.HasChildrenScope([app]));
     }
 
     [Fact]
@@ -74,7 +126,7 @@ public class CommentsPromptTests
         var (_, parsing) = Setup(model);
 
         var prompt = CommentsPrompt
-            .Build(model, CommentsPrompt.Targets([parsing], isBelow: true))
+            .Build(model, CommentsPrompt.Targets([parsing], CommentsDepth.All))
             .ReplaceLineEndings("\n");
 
         Assert.Contains("## The 3 to comment\n", prompt);
@@ -104,9 +156,9 @@ public class CommentsPromptTests
         app.Update(new ParsedNode("App", new() { FileSpan = new FileSpan("/repo/src/Usings.cs", 0, 0) }));
         app.SetDescription("Runs the app.");
 
-        var targets = CommentsPrompt.Targets([app], isBelow: false);
+        var targets = CommentsPrompt.Targets([app], CommentsDepth.Node);
         Assert.Equal(["App"], targets.Select(n => n.Name));
-        Assert.Equal(6, CommentsPrompt.Targets([app], isBelow: true).Count);
+        Assert.Equal(6, CommentsPrompt.Targets([app], CommentsDepth.All).Count);
 
         var prompt = CommentsPrompt.Build(model, targets).ReplaceLineEndings("\n");
         Assert.StartsWith("Please add or improve the code comments of the projects listed below.", prompt);
@@ -118,7 +170,7 @@ public class CommentsPromptTests
         Assert.Contains("`<Description>`", prompt);
         Assert.DoesNotContain("A namespace's comment goes", prompt);
 
-        var all = CommentsPrompt.Build(model, CommentsPrompt.Targets([app], isBelow: true));
+        var all = CommentsPrompt.Build(model, CommentsPrompt.Targets([app], CommentsDepth.All));
         Assert.StartsWith("Please add or improve the code comments of the projects, namespaces and types listed", all);
         Assert.Contains("A namespace's comment goes", all);
     }
@@ -134,7 +186,7 @@ public class CommentsPromptTests
         AddScriptNode(model, "app.main*ts.Server", file, NodeType.ClassType, 4);
         AddScriptNode(model, "app.main*ts.start", file, NodeType.FunctionMember, 20);
 
-        var targets = CommentsPrompt.Targets([project], isBelow: true);
+        var targets = CommentsPrompt.Targets([project], CommentsDepth.All);
         var prompt = CommentsPrompt.Build(model, targets).ReplaceLineEndings("\n");
 
         Assert.Equal(["app.main*ts", "app.main*ts.Server"], targets.Select(n => n.Name));
@@ -166,7 +218,7 @@ public class CommentsPromptTests
     {
         using var model = modelMgr.UseModel();
         var (app, _) = Setup(model);
-        var targets = CommentsPrompt.Targets([app], isBelow: true);
+        var targets = CommentsPrompt.Targets([app], CommentsDepth.All);
 
         var chat = CommentsPrompt.Build(model, targets, PromptTarget.Chat).ReplaceLineEndings("\n");
         var agent = CommentsPrompt.Build(model, targets, PromptTarget.CodingAgent).ReplaceLineEndings("\n");

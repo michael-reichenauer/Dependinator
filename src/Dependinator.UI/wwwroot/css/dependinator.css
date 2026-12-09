@@ -1753,6 +1753,11 @@ button.dep-rules__node:hover {
     font-size: 0.875rem;
 }
 
+/* A scope choice of Improve comments: each on its own row of the radio group, which wraps. */
+.mud-radio-group > .mud-input-control.dep-comments-scope__row {
+    flex-basis: 100%;
+}
+
 .dep-about__comment--none,
 .dep-about__facts {
     color: var(--mud-palette-text-secondary);
