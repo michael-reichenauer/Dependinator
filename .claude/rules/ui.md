@@ -56,7 +56,12 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   beside them still reaches the menu's catcher. After a chip click the pointer rests on whatever
   was behind the card, and Chromium sends a `pointerover` for it: `quiet` drops that one, or the
   item behind got its own card 0.6 s after every click. The problem chips ("2 cycles inside")
-  are not links (the plan was to keep the rest of the card plain).
+  are not links (the plan was to keep the rest of the card plain). Known and accepted: a wheel
+  tick or a press on the card itself only hides it (the diagram behind gets the next one). A
+  card placed over the pointer (a window too small for it) is not live. An open container too
+  large to select is gone to first (`SelectAsync`), or "uses" would do nothing from its name's
+  card. "contains" leaves out member rows and hidden children (a hidden one would turn Reveal
+  Hidden Nodes on).
 - **Line and stub hover cards (Nov 30 2026, Michael).** A line's card groups its links
   (`LinkGroups`): each side by the children of its ends' common ancestor, a child with over 90%
   of the links opened in turn (one stray link to a `System` polyfill left Demo.UI → Demo.Core as

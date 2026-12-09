@@ -523,7 +523,7 @@ partial class TooltipService(
     // A chip to click: the card's script (initTooltips in jsInterop.js) sends its action and
     // node to TooltipActionService.
     static string LinkChip(Node node, string action, string content) =>
-        $"<span class=\"dep-tt-chip dep-tt-link\" role=\"button\" data-tip-action=\"{action}\""
+        $"<span class=\"dep-tt-chip dep-tt-link\" data-tip-action=\"{action}\""
         + $" data-tip-id=\"{HttpUtility.HtmlAttributeEncode(PointerId.FromNode(node.Id).ElementId)}\">{content}</span>";
 
     static string Plural(int count, string word) => count == 1 ? word : word + "s";

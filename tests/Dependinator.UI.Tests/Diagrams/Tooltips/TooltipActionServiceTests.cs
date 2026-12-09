@@ -72,10 +72,34 @@ public class TooltipActionServiceTests
         dependencies.Verify(d => d.ShowReferences(), Times.Once);
     }
 
+    // An open container that fills the view cannot be selected: the view goes to it first.
+    [Fact]
+    public async Task RunAsync_ShouldGoToANodeThatCannotBeSelected_ThenSelectIt()
+    {
+        var isShown = false;
+        navigation.Setup(n => n.ShowNodeAsync(node.Id)).Callback(() => isShown = true).Returns(Task.CompletedTask);
+        selection
+            .Setup(s => s.Select(node.Id))
+            .Callback(() =>
+            {
+                if (isShown)
+                    selection.Setup(s => s.SelectedId).Returns(PointerId.FromNode(node.Id));
+            })
+            .Returns(Task.CompletedTask);
+
+        await NewService().RunAsync(TooltipAction.Uses, ElementId);
+
+        selection.Verify(s => s.Select(node.Id), Times.Exactly(2));
+        dependencies.Verify(d => d.ShowDependencies(), Times.Once);
+    }
+
     [Fact]
     public async Task RunAsync_ShouldGoToTheChildren_ForContains()
     {
         Node child = AddChild(node, "App.Service", NodeType.ClassType);
+        // Not a member row (a file's function), nor a hidden child (it would reveal all hidden nodes)
+        AddChild(node, "App.Run", NodeType.FunctionMember);
+        AddChild(node, "App.Hidden", NodeType.ClassType).UserVisibility = NodeVisibility.Hidden;
 
         await NewService().RunAsync(TooltipAction.Contains, ElementId);
 

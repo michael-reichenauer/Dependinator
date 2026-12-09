@@ -65,16 +65,33 @@ class TooltipActionService(
     }
 
     // What "contains" goes to: the node's children, which opens the node with all of them in
-    // view (going to the node itself frames it as an icon). A type's members are rows of its
-    // card, which have no place of their own to go to: the type itself then.
+    // view (going to the node itself frames it as an icon). Members are rows of their type's or
+    // file's card, with no place of their own to go to, and going to a hidden child would turn
+    // Reveal Hidden Nodes on: with no other children it is the node itself.
     static IReadOnlyList<NodeId> ChildrenToShow(Node node) =>
-        node.Type.IsType ? [] : [.. node.Children.Select(child => child.Id)];
+        node.Type.IsType
+            ? []
+            :
+            [
+                .. node
+                    .Children.Where(child => !child.Type.IsMember && child.Visibility != NodeVisibility.Hidden)
+                    .Select(child => child.Id),
+            ];
 
-    // The explorer shows the selected node, so the card's node is selected first.
+    // The explorer shows the selected node, so the card's node is selected first. An open
+    // container that fills most of the view cannot be selected (its card comes from its name
+    // or header): the view goes to it first, which frames it small enough.
     async Task<bool> SelectAsync(PointerId pointerId)
     {
-        if (selectionService.SelectedId.Id != pointerId.Id || selectionService.SelectedNodeCount > 1)
-            await selectionService.Select(pointerId.NodeId);
-        return selectionService.SelectedId.Id == pointerId.Id;
+        if (IsSelected(pointerId) && selectionService.SelectedNodeCount <= 1)
+            return true;
+        await selectionService.Select(pointerId.NodeId);
+        if (IsSelected(pointerId))
+            return true;
+        await navigationService.ShowNodeAsync(pointerId.NodeId);
+        await selectionService.Select(pointerId.NodeId);
+        return IsSelected(pointerId);
     }
+
+    bool IsSelected(PointerId pointerId) => selectionService.SelectedId.Id == pointerId.Id;
 }

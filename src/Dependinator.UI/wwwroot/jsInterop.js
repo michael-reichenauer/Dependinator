@@ -837,6 +837,11 @@ export function initTooltips(elementId, dotNetRef, token) {
     card.hidden = false;
     shown = target;
     place();
+    // A card too large for the window is placed over the pointer: it must not take the press
+    // meant for the item under it.
+    const box = card.getBoundingClientRect();
+    if (pointer.x >= box.left && pointer.x <= box.right && pointer.y >= box.top && pointer.y <= box.bottom)
+      card.classList.remove("dep-tooltip-live");
   }
 
   // The hover group of an element; off every item a container's name may still be under the
@@ -859,6 +864,7 @@ export function initTooltips(elementId, dotNetRef, token) {
     if (quiet) {
       if (Math.abs(pointer.x - quiet.x) < 3 && Math.abs(pointer.y - quiet.y) < 3) {
         hoverId = id;
+        rearm = true; // A rest after the next real move is looked at
         return;
       }
       quiet = null;
@@ -909,7 +915,15 @@ export function initTooltips(elementId, dotNetRef, token) {
       dismiss();
       request++;
       rearm = true;
-    } else if (linger && shown?.isPlaceBound && restTarget(hoverId)?.id === shown.id) keep(); // Back on it
+    } else if (linger && shown?.isPlaceBound && restTarget(hoverId)?.id === shown.id) {
+      // Back on it: the card stays as it is, where it is
+      keep();
+      clearTimeout(timer);
+      timer = null;
+      rearm = false;
+      return;
+    }
+    quiet = null; // A real move
     // The card waits until the mouse rests, not merely stays on one item (a large container
     // is under the pointer most of the time while zoomed in).
     if (timer || rearm) {
