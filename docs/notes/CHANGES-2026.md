@@ -286,6 +286,11 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   cursor and an underline when pointed at. The rest of the card, and a line's card, are as before.
   The card a long press shows on the iPad has the same chips to tap (`TooltipActionService`,
   `data-tip-action`, `initTooltips` in jsInterop.js).
+- **Clickable line and stub hover cards (Dec 9).** The same for lines (Michael's idea): a
+  line's card has "source" and "target" chips that go to that end of the line. A stub's card has
+  a "show lines" chip, which does what a click on the stub does, in place of the "Click to show
+  these lines" text, and each place it lists is a name to click that goes there. The long press
+  card on a touch screen has them too.
 - **Go to marks the node instead of selecting it (Nov 13).** Search, the dependency explorer,
   the breadcrumb, Ask and rule links, the problems, hidden nodes and path lists, notes, share links,
   the tour and VS Code following the editor used to select the node they went to, which dropped

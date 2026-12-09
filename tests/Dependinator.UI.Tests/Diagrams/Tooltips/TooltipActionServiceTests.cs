@@ -9,8 +9,9 @@ using Node = Dependinator.UI.Modeling.Models.Node;
 
 namespace Dependinator.UI.Tests.Diagrams.Tooltips;
 
-// A click on a chip of a node's hover card: "uses" and "used by" select the node and open its
-// dependencies and references, "contains" goes to its children; the long press menu closes.
+// A click on a chip of a hover card: a node's "uses" and "used by" select the node and open its
+// dependencies and references, "contains" goes to its children; a line's "source" and "target"
+// and a stub's places go to that node, "show lines" selects the stub; the long press menu closes.
 public class TooltipActionServiceTests
 {
     readonly ModelMgr modelMgr = new(new StateMgr());
@@ -18,6 +19,7 @@ public class TooltipActionServiceTests
     readonly Mock<IDependenciesService> dependencies = new();
     readonly Mock<INavigationService> navigation = new();
     readonly Mock<IContextMenuService> contextMenu = new();
+    readonly Mock<IScreenService> screen = new();
     readonly Node node;
 
     public TooltipActionServiceTests()
@@ -45,7 +47,7 @@ public class TooltipActionServiceTests
     }
 
     TooltipActionService NewService() =>
-        new(selection.Object, dependencies.Object, navigation.Object, contextMenu.Object, modelMgr);
+        new(selection.Object, dependencies.Object, navigation.Object, contextMenu.Object, screen.Object, modelMgr);
 
     string ElementId => PointerId.FromNode(node.Id).ElementId;
 
@@ -121,12 +123,61 @@ public class TooltipActionServiceTests
     }
 
     [Fact]
+    public async Task RunAsync_ShouldGoToTheNode_ForGoTo()
+    {
+        await NewService().RunAsync(TooltipAction.GoTo, ElementId);
+
+        contextMenu.Verify(c => c.Close());
+        navigation.Verify(n => n.ShowNodeAsync(node.Id), Times.Once);
+        selection.Verify(s => s.Select(It.IsAny<NodeId>()), Times.Never);
+    }
+
+    // As a click on the stub, in the middle of it (the line's toolbar is placed by the click).
+    [Fact]
+    public async Task RunAsync_ShouldSelectTheLineAtItsMiddle_ForShowLines()
+    {
+        var lineId = PointerId.FromLine(LineId.From("A", "B"));
+        screen
+            .Setup(s => s.GetBoundingRectangle(lineId.ElementId))
+            .ReturnsAsync(
+                new ElementBoundingRectangle
+                {
+                    X = 100,
+                    Y = 200,
+                    Width = 40,
+                    Height = 10,
+                }
+            );
+
+        await NewService().RunAsync(TooltipAction.ShowLines, lineId.ElementId);
+
+        contextMenu.Verify(c => c.Close());
+        selection.Verify(
+            s => s.Select(lineId, It.Is<PointerEvent>(e => e.ClientX == 120 && e.ClientY == 205)),
+            Times.Once
+        );
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldDoNothing_ForShowLinesOfALineNotOnScreen()
+    {
+        var lineId = PointerId.FromLine(LineId.From("A", "B"));
+        screen.Setup(s => s.GetBoundingRectangle(lineId.ElementId)).ReturnsAsync(new Error("gone"));
+
+        await NewService().RunAsync(TooltipAction.ShowLines, lineId.ElementId);
+        await NewService().RunAsync(TooltipAction.ShowLines, ElementId); // A node is no line
+
+        selection.Verify(s => s.Select(It.IsAny<PointerId>(), It.IsAny<PointerEvent>()), Times.Never);
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldDoNothing_ForANodeThatIsGone()
     {
         var goneId = PointerId.FromNode(NodeId.FromName("Gone")).ElementId;
 
         await NewService().RunAsync(TooltipAction.Uses, goneId);
         await NewService().RunAsync(TooltipAction.Contains, goneId);
+        await NewService().RunAsync(TooltipAction.GoTo, goneId);
 
         selection.Verify(s => s.Select(It.IsAny<NodeId>()), Times.Never);
         dependencies.Verify(d => d.ShowDependencies(), Times.Never);
