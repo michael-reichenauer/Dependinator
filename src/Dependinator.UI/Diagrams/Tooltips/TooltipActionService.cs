@@ -4,22 +4,27 @@ using Dependinator.UI.Modeling.Models;
 
 namespace Dependinator.UI.Diagrams.Tooltips;
 
-// What the chips of a node's hover card do when clicked (TooltipService.LinkChip).
+// What the chips and names of a hover card do when clicked (TooltipService.LinkChip).
 static class TooltipAction
 {
     public const string Uses = "uses";
     public const string UsedBy = "usedby";
     public const string Contains = "contains";
+    public const string GoTo = "goto";
+    public const string ShowLines = "showlines";
 }
 
-// A click on a chip of a node's hover card, or of the card a long press shows with the context
-// menu, leads to what the chip counts: "uses" and "used by" select the node and open its
-// dependencies and references, as the node toolbar's buttons do, and "contains" (a type's
-// "members") goes to the node's children, which opens it. Apart from TooltipService, which the context
-// menu takes for its card: this one closes that menu.
+// A click on a chip of a hover card, or of the card a long press shows with the context
+// menu. A node's chips lead to what they count: "uses" and "used by" select the node and open
+// its dependencies and references, as the node toolbar's buttons do, and "contains" (a type's
+// "members") goes to the node's children, which opens it. A line's "source" and "target" and a
+// stub's places go to that node, and a stub's "show lines" selects the stub, as a click on it
+// does. Apart from TooltipService, which the context menu takes for its card: this one closes
+// that menu.
 interface ITooltipActionService
 {
-    // action: a TooltipAction; elementId: the node's hover group ("<id>.n").
+    // action: a TooltipAction; elementId: the hover group of the action's node ("<id>.n"), for
+    // "show lines" of its line ("<id>.l").
     Task RunAsync(string action, string elementId);
 }
 
@@ -29,6 +34,8 @@ class TooltipActionService(
     IDependenciesService dependenciesService,
     INavigationService navigationService,
     IContextMenuService contextMenuService,
+    IScreenService screenService,
+    IViewOptions viewOptions,
     IModelMgr modelMgr
 ) : ITooltipActionService
 {
@@ -36,13 +43,21 @@ class TooltipActionService(
     {
         contextMenuService.Close();
         var pointerId = PointerId.Parse(elementId);
+        if (action == TooltipAction.ShowLines)
+        {
+            if (pointerId.IsLine)
+                await SelectLineAsync(pointerId);
+            return;
+        }
         if (!pointerId.IsNode)
             return;
         // The node can be gone since its card was made (a refresh)
-        var children = modelMgr.WithModel(model =>
-            model.Nodes.TryGetValue(pointerId.NodeId, out var node) ? ChildrenToShow(node) : null
+        var found = modelMgr.WithModel(model =>
+            model.Nodes.TryGetValue(pointerId.NodeId, out var node)
+                ? (Children: ChildrenToShow(node), IsHidden: node.Visibility == NodeVisibility.Hidden)
+                : ((IReadOnlyList<NodeId> Children, bool IsHidden)?)null
         );
-        if (children is null)
+        if (found is not var (children, isHidden))
             return;
 
         switch (action)
@@ -61,7 +76,26 @@ class TooltipActionService(
                 else
                     await navigationService.ShowNodeAsync(pointerId.NodeId);
                 break;
+            case TooltipAction.GoTo:
+                // A node hidden since its card was made: going to it would reveal all hidden nodes
+                if (!isHidden || viewOptions.RevealHiddenNodes)
+                    await navigationService.ShowNodeAsync(pointerId.NodeId);
+                break;
         }
+    }
+
+    // As a click in the middle of the line (the selection places the line's toolbar by where
+    // the line was clicked; the chip is beside it), with what a click does first
+    // (InteractionService.OnClick): the lines a closed explorer left go, and on a narrow screen
+    // the explorer folds. A line no longer on screen is not selected. One that is no stub any
+    // more since its card was made (a long press's card stays with its menu) is just selected.
+    async Task SelectLineAsync(PointerId pointerId)
+    {
+        if (await screenService.GetBoundingRectangle(pointerId.ElementId) is not ElementBoundingRectangle bound)
+            return;
+        dependenciesService.Clicked(pointerId);
+        var middle = new PointerEvent { ClientX = bound.X + bound.Width / 2, ClientY = bound.Y + bound.Height / 2 };
+        await selectionService.Select(pointerId, middle);
     }
 
     // What "contains" goes to: the node's children, which opens the node with all of them in

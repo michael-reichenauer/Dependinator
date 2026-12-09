@@ -2177,15 +2177,6 @@ button.dep-rules__node:hover {
     margin: 3px 0 0;
 }
 
-/* What a click on a stub does. */
-.dep-tt-hint {
-    margin-top: 8px;
-    padding-top: 6px;
-    border-top: 1px solid var(--dep-tt-line);
-    color: var(--dep-tt-accent);
-    font-size: 11.5px;
-}
-
 .dep-tt-row {
     display: flex;
     flex-wrap: wrap;
@@ -2208,12 +2199,21 @@ button.dep-rules__node:hover {
    the pointer only when it has such chips (dep-tooltip-live, set by initTooltips); in a long
    press's card only the chips do, so a tap beside them still closes the menu. */
 .dep-tooltip.dep-tooltip-live,
-.dep-tt-chip.dep-tt-link {
+.dep-tooltip-menu-card .dep-tt-link {
     pointer-events: auto;
 }
 
-.dep-tt-chip.dep-tt-link {
+.dep-tt-link {
     cursor: pointer;
+}
+
+/* A chip that names a node ("source Demo.UI.Diagrams") stays on one line */
+.dep-tt-chip.dep-tt-link {
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dep-tt-accent) 35%, transparent);
 }
 
@@ -2223,9 +2223,27 @@ button.dep-rules__node:hover {
     box-shadow: inset 0 0 0 1px var(--dep-tt-accent);
 }
 
+/* A place of a stub's card, a name to click: goes to that node. */
+.dep-tt-place {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--dep-tt-accent) 45%, transparent);
+    text-underline-offset: 2px;
+}
+
+.dep-tt-place:hover,
+.dep-tt-place:active {
+    color: var(--dep-tt-accent);
+    text-decoration-color: var(--dep-tt-accent);
+}
+
 /* A finger needs more to hit than a mouse */
 .dep-tooltip-menu-card .dep-tt-chip.dep-tt-link {
     padding: 5px 12px;
+}
+
+.dep-tooltip-menu-card .dep-tt-place {
+    display: inline-block;
+    padding: 4px 0;
 }
 
 .dep-tt-chip.dep-tt-warn {

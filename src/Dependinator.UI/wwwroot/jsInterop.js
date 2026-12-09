@@ -685,12 +685,13 @@ export function initTouchHover(elementId) {
 // Hover card of nodes and lines: the tiles carry no tooltip text; when the mouse rests on a
 // node or line hover group (id "<id>.n" or "<id>.l") for a moment, .NET builds that one item's
 // card (TooltipService.GetTooltipHtml) and it shows near the pointer, in one reused element.
-// A press, a key, the wheel, a drag or leaving the item hides it. A node's card has chips to
-// click ("uses 3", "used by 5", "contains 12": data-tip-action, run by Canvas.RunTooltipAction),
+// A press, a key, the wheel, a drag or leaving the item hides it. A card has chips and names
+// to click (a node's "uses 3", "used by 5", "contains 12", a line's "source" and "target", a
+// stub's "show lines" and places: data-tip-action, run by Canvas.RunTooltipAction),
 // so it takes the pointer, and after the pointer leaves its item it stays for a moment
 // (tooltipGraceMs) and for as long as the pointer is on it: the way to the chips crosses other
-// items. A card with nothing to click (a line's) lets the pointer through and goes at once, as
-// before. A finger cannot rest over an
+// items. A card with nothing to click (a note's) lets the pointer through and goes at once.
+// A finger cannot rest over an
 // item without pressing it, so touch never shows this card: a long press shows the item's card
 // with its context menu instead (addLongPressListener asks tooltipTargetAt which item that is).
 const tooltipDelayMs = 600;

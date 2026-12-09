@@ -52,7 +52,7 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   node itself frames it as an icon). Only a card with such chips takes the pointer
   (`dep-tooltip-live`) and lingers (`tooltipGraceMs`) after the pointer leaves its item: the way
   to the chips crosses other items, whose `pointerover` used to hide the card at once. A line's
-  card still lets the pointer through. In the menu card only the chips take the pointer, so a tap
+  card was plain until the next entry. In the menu card only the chips take the pointer, so a tap
   beside them still reaches the menu's catcher. After a chip click the pointer rests on whatever
   was behind the card, and Chromium sends a `pointerover` for it: `quiet` drops that one, or the
   item behind got its own card 0.6 s after every click. The problem chips ("2 cycles inside")
@@ -62,6 +62,19 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   large to select is gone to first (`SelectAsync`), or "uses" would do nothing from its name's
   card. "contains" leaves out member rows and hidden children (a hidden one would turn Reveal
   Hidden Nodes on).
+- **Clickable line and stub cards (Dec 9 2026, Michael's idea).** A line's card has "source"
+  and "target" chips that go to that end (`TooltipAction.GoTo`, `ShowNodeAsync`: a highlight,
+  no selection). A stub's card has a "show lines" chip in place of the old "Click to show these
+  lines" text (`TooltipAction.ShowLines` selects the line as a click in its middle would: the
+  selection places the line toolbar by the click, and the chip is beside the line), and each
+  place is a name to click (`dep-tt-place`, underlined, not a chip: a chip per row made the
+  list heavy) that goes to it. A hidden place is plain text (going to it would turn Reveal
+  Hidden Nodes on). A stub's card has no source and target chips: its ends are the node rested
+  at and that node's own container. So line cards now take the pointer and linger like node
+  cards. Not done (not asked): the ends of a line card's link groups ("Diagrams → Utils 346")
+  as links. A press on a chip is not a press on the canvas, so an earlier go to's highlight
+  stays through "show lines". The links take the pointer only in a live card and the menu
+  card: a card placed over the pointer must not take the press meant for the item under it.
 - **Line and stub hover cards (Nov 30 2026, Michael).** A line's card groups its links
   (`LinkGroups`): each side by the children of its ends' common ancestor, a child with over 90%
   of the links opened in turn (one stray link to a `System` polyfill left Demo.UI → Demo.Core as
@@ -69,7 +82,7 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   hundreds. A stub's card lists the far places instead of pairs: by where they branch off from
   the stub's own ancestors (other projects, sibling namespaces, each external library, never
   "Externals" or the stub's own solution), or inside the one other part they are all in, named in
-  the heading ("Uses in Demo.UI.Shared"). "Click to show these lines" is shown only when a click
+  the heading ("Uses in Demo.UI.Shared"). The "show lines" chip (until Dec 9 the text "Click to show these lines") is shown only when a click
   does that: a drawn stub (`LineStub.IsStub` with the shown path), not selected or explored, no
   cycles shown.
 - **A selected stub's lines (Nov 13, Michael).** Selecting a stub draws that stub's lines end

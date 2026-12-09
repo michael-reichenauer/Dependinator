@@ -7,8 +7,9 @@ namespace Dependinator.E2E.Tests.Ui;
 
 // The hover card of a node or line (TooltipService, initTooltips in jsInterop.js): the tiles carry
 // no tooltip, and the card is built only when the mouse rests on an item; a key hides it. A stub's
-// card lists the places its lines go to and says that a click shows them. A node's card can be
-// entered, to click its "uses", "used by" and "contains" chips.
+// card lists the places its lines go to. A card can be entered, to click its chips: a node's
+// "uses", "used by" and "contains", a line's "source" and "target", a stub's "show lines" and
+// its places.
 public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
 {
     ILocator Card => Page.GetByTestId("diagram-tooltip");
@@ -83,8 +84,28 @@ public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
         await Expect(Card).ToBeHiddenAsync();
     }
 
+    // A line's card has a chip for each end, which goes to that node.
     [E2EFact]
-    public async Task RestingOnAStub_ShouldListItsPlaces_AndSayThatAClickShowsItsLines()
+    public async Task ClickingTheTargetChipOfALinesCard_ShouldGoToTheLinesTarget()
+    {
+        await App.GotoMainPageAsync();
+        await App.NavigateToNodeAsync(AppPage.InsideMain);
+        await App.WaitForContainerNodeAsync("Main");
+        await App.DeselectAsync();
+        await Expect(App.NodeHighlight).ToHaveCountAsync(0);
+
+        await App.HoverLineAsync(App.Line("Demo.UI.Main", "Demo.UI.Shared"));
+        await Expect(Card).ToBeVisibleAsync();
+        await Expect(Card.Locator("[data-tip-action=goto]")).ToHaveTextAsync(["source Main", "target Shared"]);
+
+        await ClickInCardAsync(Card.Locator("[data-tip-action=goto]").Nth(1));
+        await Expect(Card).ToBeHiddenAsync();
+        await Expect(App.NodeHighlight).ToBeVisibleAsync();
+        await Expect(Page.GetByTestId("line-toolbar")).ToHaveCountAsync(0); // The line was not clicked
+    }
+
+    [E2EFact]
+    public async Task RestingOnAStub_ShouldListItsPlaces_WithAChipThatShowsItsLines()
     {
         await App.GotoMainPageAsync();
 
@@ -99,6 +120,32 @@ public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
         await Expect(Card).ToContainTextAsync("outside Core→CloudSync");
         await Expect(Card).ToContainTextAsync("Used by");
         await Expect(Card).ToContainTextAsync("Demo.UI (dll)");
-        await Expect(Card).ToContainTextAsync("Click to show these lines");
+        await Expect(App.CousinLines).ToHaveCountAsync(0);
+
+        // The chip does what a click on the stub does: its lines are drawn.
+        await ClickInCardAsync(Card.Locator("[data-tip-action=showlines]"));
+        await Expect(Card).ToBeHiddenAsync();
+        await Expect(App.CousinLines).Not.ToHaveCountAsync(0);
+
+        // The lines are shown now, so the chip is gone; a place is a name to click, which goes
+        // to it: the highlight of the navigation above moves from CloudSync to the place.
+        string cloudSyncHighlight = await App.NodeHighlight.GetAttributeAsync("d") ?? "";
+        await App.HoverLineAsync(stub);
+        await Expect(Card).ToBeVisibleAsync();
+        await Expect(Card.Locator("[data-tip-action=showlines]")).ToHaveCountAsync(0);
+        await ClickInCardAsync(Card.Locator("[data-tip-action=goto]").First);
+        await Expect(Card).ToBeHiddenAsync();
+        await Expect(App.NodeHighlight).Not.ToHaveAttributeAsync("d", cloudSyncHighlight);
+        await Expect(App.NodeHighlight).ToBeVisibleAsync();
+    }
+
+    // The way to a chip leaves the card's item and crosses others: the card waits for the pointer.
+    async Task ClickInCardAsync(ILocator chip)
+    {
+        LocatorBoundingBoxResult box = await chip.BoundingBoxAsync()
+            ?? throw new InvalidOperationException("The chip is not rendered.");
+        await Page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 2, new() { Steps = 10 });
+        await Page.Mouse.DownAsync();
+        await Page.Mouse.UpAsync();
     }
 }
