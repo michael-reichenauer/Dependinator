@@ -39,7 +39,7 @@
           </MudRadio>
         }
         <MudRadio T="CommentsDepth" Value="CommentsDepth.All" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-below">
-          @(IsSeveral ? "The selected nodes and everything inside them" : $"{Name} and everything inside it")
+          @(IsSeveral ? "The selected nodes and everything inside them, at all levels" : $"{Name} and everything inside it, at all levels")
         </MudRadio>
       </MudRadioGroup>
     }
