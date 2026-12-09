@@ -87,6 +87,10 @@ public class TooltipServiceTests
         Assert.DoesNotContain("<the>", NewService().GetHtml(NodeElement(service))); // Encoded
         Assert.Contains("uses <b>1</b>", html);
         Assert.Contains("used by <b>1</b>", html);
+        // "Used by" comes first, as its lines come in from the left.
+        Assert.True(
+            html.IndexOf("used by <b>", StringComparison.Ordinal) < html.IndexOf(">uses <b>", StringComparison.Ordinal)
+        );
         Assert.Contains("<b>2</b> members", html);
         Assert.DoesNotContain("cycle", html);
     }

@@ -43,11 +43,11 @@
             }
             <MudListItem T="string" Icon="@Icons.Icon.ReferencesIcon" IconColor="Color.Secondary"
                          OnClick="contextMenuService.ShowReferencesAsync" data-testid="context-menu-references">
-              Show References
+              Show Used By
             </MudListItem>
             <MudListItem T="string" Icon="@Icons.Icon.DependenciesIcon" IconColor="Color.Secondary"
                          OnClick="contextMenuService.ShowDependenciesAsync" data-testid="context-menu-dependencies">
-              Show Dependencies
+              Show Uses
             </MudListItem>
             <MudListItem T="string" Icon="@MudBlazor.Icons.Material.Outlined.FitScreen" IconColor="Color.Secondary"
                          OnClick="contextMenuService.ZoomToAsync" data-testid="context-menu-zoom-to">
@@ -101,11 +101,11 @@
             </MudText>
             <MudListItem T="string" Icon="@Icons.Icon.ReferencesIcon" IconColor="Color.Secondary"
                          OnClick="contextMenuService.ShowReferencesAsync" data-testid="context-menu-references">
-              Show References
+              Show Used By
             </MudListItem>
             <MudListItem T="string" Icon="@Icons.Icon.DependenciesIcon" IconColor="Color.Secondary"
                          OnClick="contextMenuService.ShowDependenciesAsync" data-testid="context-menu-dependencies">
-              Show Dependencies
+              Show Uses
             </MudListItem>
             @if (contextMenuService.CanShowTargetSource)
             {

@@ -214,7 +214,7 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
 - A `MudTooltip` around a `MudMenu` stays over the open menu (the button keeps the pointer and
   the focus): give it `Disabled` while the menu is open (`OpenChanged`) and `ShowOnFocus="false"`,
   and reset the flag when the toolbar is gone (a menu removed while open never reports its close).
-- The node menu is the last button ("more", ⋮), References and Dependencies come first.
+- The node menu is the last button ("more", ⋮), Used by and Uses come first (`ReferencesIcon`, `DependenciesIcon`; Dec 9: the user-facing words are "used by" and "uses" everywhere, as in the hover card, only the code says references and dependencies).
 - Line bends are edited on the line (Nov 13, Michael's pick over the old +/− buttons): edit-mode
   segment handles (`PointerId.FromLineMidPoint`, sub-id `lm{segment}_{percent}`; the percent is
   50, or 25/75 when the label's box covers the middle, since the label layer would take the
