@@ -6,8 +6,8 @@ using Xunit.Abstractions;
 
 namespace Dependinator.E2E.Tests.Ui;
 
-// Exercises "Improve Comments" through the browser: the scope (the node only, or everything inside
-// it) with its count, a project's description, the prompt to copy where Claude Code is off, and a
+// Exercises "Improve Comments" through the browser: the scope (the node only, its children
+// too, or everything inside it) with its count, a project's description, the prompt to copy where Claude Code is off, and a
 // run with Claude Code (in test mode the app reports a changed file without running it) that ends
 // with Done, its provider menu offering the prompt to copy and Claude, which cannot change code,
 // greyed.
@@ -64,6 +64,29 @@ public class ImproveCommentsTests(ITestOutputHelper output) : E2ETestBase(output
 
         await Page.GetByTestId("improve-comments-below").ClickAsync();
         await Expect(Page.GetByTestId("improve-comments-count")).ToContainTextAsync("1 project, ");
+    }
+
+    // The middle choice: a namespace with its types, not the types' own nested types and so on.
+    [E2EFact]
+    public async Task ImproveComments_ShouldOfferTheNodeAndItsChildren()
+    {
+        await StubClipboardAsync();
+        await App.GotoMainPageAsync();
+        await App.WaitForModelRenderedAsync();
+
+        await App.SelectNodeByFullNameAsync("Demo.sln");
+        await App.ClickNodeMenuItemAsync("node-menu-improve-comments");
+        ILocator count = Page.GetByTestId("improve-comments-count");
+        await Expect(Page.GetByTestId("improve-comments-many")).ToBeVisibleAsync();
+
+        await Page.GetByTestId("improve-comments-children").ClickAsync();
+        await Expect(count).ToHaveTextAsync(new Regex(@"^\d+ projects in \d+ files$"));
+        await Expect(Page.GetByTestId("improve-comments-many")).ToBeHiddenAsync();
+        await Page.GetByTestId("improve-comments-copy").ClickAsync();
+        await Expect(Page.GetByTestId("improve-comments-copied")).ToContainTextAsync("The prompt is copied");
+        string prompt = await Page.EvaluateAsync<string>("() => window.__copiedText");
+        Assert.Contains("AssemblyDescription", prompt);
+        Assert.DoesNotContain("### class ", prompt);
     }
 
     [E2EFact]

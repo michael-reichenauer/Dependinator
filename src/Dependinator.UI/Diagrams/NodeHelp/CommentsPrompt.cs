@@ -23,17 +23,28 @@ static class CommentsPrompt
     const int MaxTargets = 400;
     const int MaxLinkedUnits = 5;
 
-    // The nodes whose comments to improve: the given ones, and with isBelow everything inside
-    // them, that the parser reads a comment for (projects, namespaces and types with a place in the
-    // code, Bicep modules and resources), outermost first.
-    public static IReadOnlyList<Node> Targets(IEnumerable<Node> nodes, bool isBelow) =>
+    // The nodes whose comments to improve: the given ones, and by the depth their children or
+    // everything inside them, that the parser reads a comment for (projects, namespaces and types
+    // with a place in the code, Bicep modules and resources), outermost first.
+    public static IReadOnlyList<Node> Targets(IEnumerable<Node> nodes, CommentsDepth depth) =>
         [
             .. nodes
-                .SelectMany(n => isBelow ? n.DescendantsAndSelfPreOrder() : [n])
+                .SelectMany(n =>
+                    depth switch
+                    {
+                        CommentsDepth.All => n.DescendantsAndSelfPreOrder(),
+                        CommentsDepth.Children => ShownChildren(n).Prepend(n),
+                        _ => [n],
+                    }
+                )
                 .Where(IsCommentable)
                 .Distinct()
                 .OrderBy(n => n.Name, StringComparer.Ordinal),
         ];
+
+    // The children as the diagram shows them: those of a pass-through child stand in its place.
+    static IEnumerable<Node> ShownChildren(Node node) =>
+        node.Children.SelectMany(child => child.IsPassThrough ? ShownChildren(child) : [child]);
 
     public static bool IsCommentable(Node node) =>
         !node.IsManual
