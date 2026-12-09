@@ -34,10 +34,10 @@ else if (HasSelectedLine)
     @* A zone has no links of its own. *@
     @if (!IsSelectedNodeZone)
     {
-      <MudTooltip Text="Show references">
+      <MudTooltip Text="Show used by">
         <MudIconButton Icon="@Icon.ReferencesIcon" OnClick="ShowReferences" data-testid="node-references" />
       </MudTooltip>
-      <MudTooltip Text="Show dependencies">
+      <MudTooltip Text="Show uses">
         <MudIconButton Icon="@Icon.DependenciesIcon" OnClick="ShowDependencies" data-testid="node-dependencies" />
       </MudTooltip>
     }

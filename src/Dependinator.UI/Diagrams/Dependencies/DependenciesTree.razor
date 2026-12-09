@@ -53,12 +53,12 @@
                                Size="Size.Small" Color="@(srv.IsLinesPinned ? Color.Info : Color.Default)"
                                OnClick="() => srv.SetLinesPinned(!srv.IsLinesPinned)" data-testid="explorer-pin-lines" />
             </MudTooltip>
-            <MudTooltip Text="Show references">
+            <MudTooltip Text="Show used by">
                 <MudIconButton Icon="@Icon.ReferencesIcon" Size="Size.Small"
                                Color="@(srv.TreeType == TreeType.References ? Color.Info : Color.Default)"
                                OnClick="() => srv.ShowReferences()" data-testid="explorer-references" />
             </MudTooltip>
-            <MudTooltip Text="Show dependencies">
+            <MudTooltip Text="Show uses">
                 <MudIconButton Icon="@Icon.DependenciesIcon" Size="Size.Small"
                                Color="@(srv.TreeType == TreeType.Dependencies ? Color.Info : Color.Default)"
                                OnClick="() => srv.ShowDependencies()" data-testid="explorer-dependencies" />
@@ -157,12 +157,12 @@
     bool IsShowExplorer => srv.IsShowExplorer;
 
     string HeadingText =>
-        (srv.TreeType == TreeType.References ? "References" : "Dependencies") + (srv.IsMinimized ? ":" : "");
+        (srv.TreeType == TreeType.References ? "Used by" : "Uses") + (srv.IsMinimized ? ":" : "");
 
     string IndirectTooltip =>
         srv.IsIncludeIndirect ? "Indirect ones are included (click to list only direct ones)"
-        : srv.TreeType == TreeType.References ? "Include indirect references: nodes that reach this node through other nodes"
-        : "Include indirect dependencies: nodes this node reaches through other nodes";
+        : srv.TreeType == TreeType.References ? "Include indirectly used by: nodes that reach this node through other nodes"
+        : "Include indirect uses: nodes this node reaches through other nodes";
 
     string ChainTooltip =>
         srv.TreeType == TreeType.References

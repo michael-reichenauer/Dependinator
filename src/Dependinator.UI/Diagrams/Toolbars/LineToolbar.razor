@@ -18,10 +18,10 @@
 {
     <MudStack Style="@containerPosition" Spacing="1">
         <div class="dep-float-toolbar" data-testid="line-toolbar">
-            <MudTooltip Text="Show references">
+            <MudTooltip Text="Show used by">
                 <MudIconButton Icon="@Icon.ReferencesIcon" OnClick="ShowReferences" data-testid="line-references" />
             </MudTooltip>
-            <MudTooltip Text="Show dependencies">
+            <MudTooltip Text="Show uses">
                 <MudIconButton Icon="@Icon.DependenciesIcon" OnClick="ShowDependencies" data-testid="line-dependencies" />
             </MudTooltip>
             <span class="dep-toolbar-sep"></span>

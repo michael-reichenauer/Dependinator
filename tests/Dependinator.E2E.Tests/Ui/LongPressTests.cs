@@ -81,7 +81,7 @@ public class LongPressTests(ITestOutputHelper output) : E2ETestBase(output)
         await TouchAsync(touch, "touchStart", (chipX, chipY));
         await TouchAsync(touch, "touchEnd");
         await Expect(Menu).ToHaveCountAsync(0);
-        await Expect(App.ExplorerHeader).ToContainTextAsync("References");
+        await Expect(App.ExplorerHeader).ToContainTextAsync("Used by");
     }
 
     // A stub's card beside its menu has the "show lines" chip: a tap closes the menu and draws

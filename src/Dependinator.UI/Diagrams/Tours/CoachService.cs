@@ -209,8 +209,8 @@ class CoachService : ICoachService, IDisposable
             CoachStep.Explore => new(
                 Icons.Icon.DependenciesIcon,
                 "See what it uses",
-                "The toolbar's dependencies and references buttons open the explorer: what this node uses, or who "
-                    + "uses it. Its lines are drawn in the diagram while the explorer is open.",
+                "The toolbar's used by and uses buttons open the explorer: who uses this node, or what it "
+                    + "uses. Its lines are drawn in the diagram while the explorer is open.",
                 "Next"
             ),
             CoachStep.Search => new(

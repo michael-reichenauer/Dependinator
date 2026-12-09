@@ -64,7 +64,7 @@ public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
         await Page.Mouse.DownAsync();
         await Page.Mouse.UpAsync();
         await Expect(Card).ToBeHiddenAsync();
-        await Expect(App.ExplorerHeader).ToContainTextAsync("References");
+        await Expect(App.ExplorerHeader).ToContainTextAsync("Used by");
         await Expect(Page.GetByTestId("node-toolbar")).ToBeVisibleAsync();
         await App.CloseExplorerAsync();
 

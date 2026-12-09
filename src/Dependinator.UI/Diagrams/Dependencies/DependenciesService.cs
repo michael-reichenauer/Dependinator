@@ -306,7 +306,7 @@ class DependenciesService(
             var items = DependencyTree.ForNode(model, selectedNode, treeType, isIncludeIndirect);
             if (items.Count > 0)
                 return items;
-            var text = treeType is TreeType.References ? "No references found" : "No dependencies found";
+            var text = treeType is TreeType.References ? "Not used by any node" : "Uses no other node";
             return [new TreeItem() { Text = text }];
         }
         if (model.Lines.TryGetValue(LineId.FromId(selectedId), out var selectedLine))

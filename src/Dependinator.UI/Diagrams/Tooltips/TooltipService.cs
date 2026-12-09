@@ -101,10 +101,11 @@ partial class TooltipService(
             if (!dependencyCounts.TryGetValue(node.Id, out var counts))
                 dependencyCounts[node.Id] = counts = CountDependencies(node);
             var (uses, usedBy) = counts;
-            if (uses > 0)
-                chips.Add(LinkChip(NodeElementId(node), TooltipAction.Uses, $"uses <b>{uses}</b>"));
+            // "Used by" first: those lines come in from the left, the "uses" lines go out to the right.
             if (usedBy > 0)
                 chips.Add(LinkChip(NodeElementId(node), TooltipAction.UsedBy, $"used by <b>{usedBy}</b>"));
+            if (uses > 0)
+                chips.Add(LinkChip(NodeElementId(node), TooltipAction.Uses, $"uses <b>{uses}</b>"));
             if (node.Children.Count > 0)
                 chips.Add(
                     LinkChip(

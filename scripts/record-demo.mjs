@@ -6,7 +6,7 @@
 //   2. Ctrl+F search for "ModelService" and pick the result: the view flies to the node and
 //      marks it with the go-to brackets.
 //   3. A click selects the node; its toolbar appears.
-//   4. "Show dependencies" opens the Dependencies explorer.
+//   4. "Show uses" opens the Dependencies explorer.
 //   5. Tree items are expanded to drill into member-level dependencies.
 //   6. The explorer is closed, the node's incoming line stub is clicked, and the wheel zooms
 //      out a little to show the stub's lines end to end.

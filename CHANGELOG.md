@@ -15,7 +15,8 @@ with the next official release.
 
 ### Improved
 
-- The "uses", "used by" and "contains" chips in a node's hover card can now be clicked to show its dependencies, its references or its children; the card stays while the pointer moves to it, and the card of a long press on a touch screen has the same chips to tap
+- The "used by", "uses" and "contains" chips in a node's hover card can now be clicked to show what uses it, what it uses or its children; the card stays while the pointer moves to it, and the card of a long press on a touch screen has the same chips to tap
+- The node and line toolbars, the context menus and the Dependencies explorer now say **Show used by** and **Show uses** instead of "Show references" and "Show dependencies", the same words as the hover card, which lists "used by" before "uses"
 - **Improve comments** now has a third scope, the node and its children, between the node alone and everything inside it at all levels
 - The namespace icon now shows four small squares between its braces, so it is easier to tell from a type
 
