@@ -5,7 +5,7 @@
 @inject IAiService aiService
 
 @* Improve Comments (ImproveCommentsService): an AI that can change the code adds or rewrites the
-   comments of a node's namespaces and types and the descriptions of its projects, or of everything inside it, which the diagram shows as
+   comments of a node's namespaces and types and the descriptions of its projects, or of its children too, or of everything inside it, which the diagram shows as
    their descriptions. The scope shows how many that is and in how many files, with a warning when
    one run may not finish in time. Under it, the AI section looks like the review dialogs' (AiOpinion):
    one button for the AI that does it, the provider menu beside it (AiProviderMenu, with "Copy prompt"
@@ -29,13 +29,19 @@
     </div>
     @if (HasChildren)
     {
-      <MudRadioGroup T="bool" Value="isBelow" ValueChanged="SetBelow" Disabled="@IsLocked" Class="mt-2"
+      <MudRadioGroup T="CommentsDepth" Value="depth" ValueChanged="SetDepth" Disabled="@IsLocked" Class="mt-2"
                      data-testid="improve-comments-scope">
-        <MudRadio T="bool" Value="false" Dense="true" data-testid="improve-comments-only">
+        <MudRadio T="CommentsDepth" Value="CommentsDepth.Node" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-only">
           @(IsSeveral ? "Only the selected nodes" : $"Only {Name}")
         </MudRadio>
-        <MudRadio T="bool" Value="true" Dense="true" data-testid="improve-comments-below">
-          @(IsSeveral ? "The selected nodes and everything inside them" : $"{Name} and everything inside it")
+        @if (HasChildrenOption)
+        {
+          <MudRadio T="CommentsDepth" Value="CommentsDepth.Children" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-children">
+            @(IsSeveral ? "The selected nodes and their children" : $"{Name} and its children")
+          </MudRadio>
+        }
+        <MudRadio T="CommentsDepth" Value="CommentsDepth.All" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-below">
+          @(IsSeveral ? "The selected nodes and everything inside them, at all levels" : $"{Name} and everything inside it, at all levels")
         </MudRadio>
       </MudRadioGroup>
     }
@@ -153,16 +159,19 @@
   [Parameter] public bool IsSeveral { get; set; }
   [Parameter] public bool HasChildren { get; set; }
 
+  // Whether "and its children" differs from the node alone and from everything inside it.
+  [Parameter] public bool HasChildrenOption { get; set; }
+
   // Whether "Improve with Claude Code" can run here: the route is on and the model has a folder.
   [Parameter] public bool CanRun { get; set; }
 
-  [Parameter, EditorRequired] public Func<bool, CommentsScope> GetScope { get; set; } = null!;
-  // The prompt for the scope (isBelow) and who it is for (PromptTarget).
-  [Parameter, EditorRequired] public Func<bool, PromptTarget, string> GetPrompt { get; set; } = null!;
+  [Parameter, EditorRequired] public Func<CommentsDepth, CommentsScope> GetScope { get; set; } = null!;
+  // The prompt for the scope (CommentsDepth) and who it is for (PromptTarget).
+  [Parameter, EditorRequired] public Func<CommentsDepth, PromptTarget, string> GetPrompt { get; set; } = null!;
 
   ClaudeCodeFix? fixPanel;
   AiChoice choice = AiChoice.ChatOnly;
-  bool isBelow;
+  CommentsDepth depth;
   CommentsScope scope = new(0, 0);
   string? copyNote;
   string? copilotError;
@@ -204,8 +213,8 @@
   // A node with children starts with everything inside it: commenting a namespace alone is rarely the point.
   protected override async Task OnInitializedAsync()
   {
-    isBelow = HasChildren;
-    scope = GetScope(isBelow);
+    depth = HasChildren ? CommentsDepth.All : CommentsDepth.Node;
+    scope = GetScope(depth);
     await RefreshChoiceAsync();
   }
 
@@ -243,22 +252,22 @@
   // run also needs the model's folder, which the dialog is given when it opens.
   Task OnSettingsChanged() => RefreshChoiceAsync();
 
-  void SetBelow(bool value)
+  void SetDepth(CommentsDepth value)
   {
-    isBelow = value;
-    scope = GetScope(isBelow);
+    depth = value;
+    scope = GetScope(depth);
     copyNote = null;
     isPromptCopied = false;
     copilotError = null;
   }
 
-  string Prompt() => GetPrompt(isBelow, PromptTarget.LocalAgent);
+  string Prompt() => GetPrompt(depth, PromptTarget.LocalAgent);
 
   async Task CopyPromptAsync()
   {
     copilotError = null;
     var target = await aiService.GetCopyTargetAsync();
-    isPromptCopied = await clipboardService.CopyAsync(GetPrompt(isBelow, target));
+    isPromptCopied = await clipboardService.CopyAsync(GetPrompt(depth, target));
     copyNote = isPromptCopied
       ? PromptTargets.CopiedNote(target, "the diagram shows the new comments.", "The prompt")
       : "Could not copy to the clipboard.";
