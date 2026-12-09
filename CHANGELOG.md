@@ -9,6 +9,16 @@ with the next official release.
 
 ## [Unreleased]
 
+### New
+
+- **This AI can change the code** in **Settings › AI** makes Your AI chat count as an AI that changes code, such as a Claude Code project: as the default it is the button of the fix actions, "Do it" under an answer and **Improve comments**, which copy their prompt for it
+
+### Improved
+
+- The "uses", "used by" and "contains" chips in a node's hover card can now be clicked to show its dependencies, its references or its children; the card stays while the pointer moves to it, and the card of a long press on a touch screen has the same chips to tap
+- **Improve comments** now has a third scope, the node and its children, between the node alone and everything inside it at all levels
+- The namespace icon now shows four small squares between its braces, so it is easier to tell from a type
+
 ## [v0.98.490079] - 2026-12-07
 
 ### Improved
