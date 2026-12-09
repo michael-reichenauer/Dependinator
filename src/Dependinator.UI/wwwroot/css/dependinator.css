@@ -2199,8 +2199,11 @@ button.dep-rules__node:hover {
    the pointer only when it has such chips (dep-tooltip-live, set by initTooltips); in a long
    press's card only the chips do, so a tap beside them still closes the menu. */
 .dep-tooltip.dep-tooltip-live,
-.dep-tt-link {
+.dep-tooltip-menu-card .dep-tt-link {
     pointer-events: auto;
+}
+
+.dep-tt-link {
     cursor: pointer;
 }
 

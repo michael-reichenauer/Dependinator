@@ -1,4 +1,5 @@
 using Dependinator.Core.Parsing;
+using Dependinator.UI.Diagrams;
 using Dependinator.UI.Diagrams.Dependencies;
 using Dependinator.UI.Diagrams.Interaction;
 using Dependinator.UI.Diagrams.Tooltips;
@@ -20,6 +21,7 @@ public class TooltipActionServiceTests
     readonly Mock<INavigationService> navigation = new();
     readonly Mock<IContextMenuService> contextMenu = new();
     readonly Mock<IScreenService> screen = new();
+    readonly Mock<IViewOptions> viewOptions = new();
     readonly Node node;
 
     public TooltipActionServiceTests()
@@ -47,7 +49,15 @@ public class TooltipActionServiceTests
     }
 
     TooltipActionService NewService() =>
-        new(selection.Object, dependencies.Object, navigation.Object, contextMenu.Object, screen.Object, modelMgr);
+        new(
+            selection.Object,
+            dependencies.Object,
+            navigation.Object,
+            contextMenu.Object,
+            screen.Object,
+            viewOptions.Object,
+            modelMgr
+        );
 
     string ElementId => PointerId.FromNode(node.Id).ElementId;
 
@@ -132,6 +142,21 @@ public class TooltipActionServiceTests
         selection.Verify(s => s.Select(It.IsAny<NodeId>()), Times.Never);
     }
 
+    // A node hidden since its card was made is not gone to: that would reveal all hidden nodes.
+    [Fact]
+    public async Task RunAsync_ShouldNotGoToAHiddenNode_UnlessHiddenNodesAreRevealed()
+    {
+        using (var model = modelMgr.UseModel())
+            node.SetUserVisibility(NodeVisibility.Hidden);
+
+        await NewService().RunAsync(TooltipAction.GoTo, ElementId);
+        navigation.Verify(n => n.ShowNodeAsync(It.IsAny<NodeId>()), Times.Never);
+
+        viewOptions.SetupGet(o => o.RevealHiddenNodes).Returns(true);
+        await NewService().RunAsync(TooltipAction.GoTo, ElementId);
+        navigation.Verify(n => n.ShowNodeAsync(node.Id), Times.Once);
+    }
+
     // As a click on the stub, in the middle of it (the line's toolbar is placed by the click).
     [Fact]
     public async Task RunAsync_ShouldSelectTheLineAtItsMiddle_ForShowLines()
@@ -152,6 +177,7 @@ public class TooltipActionServiceTests
         await NewService().RunAsync(TooltipAction.ShowLines, lineId.ElementId);
 
         contextMenu.Verify(c => c.Close());
+        dependencies.Verify(d => d.Clicked(lineId), Times.Once); // As a click does first
         selection.Verify(
             s => s.Select(lineId, It.Is<PointerEvent>(e => e.ClientX == 120 && e.ClientY == 205)),
             Times.Once

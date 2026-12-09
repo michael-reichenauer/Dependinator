@@ -35,6 +35,7 @@ class TooltipActionService(
     INavigationService navigationService,
     IContextMenuService contextMenuService,
     IScreenService screenService,
+    IViewOptions viewOptions,
     IModelMgr modelMgr
 ) : ITooltipActionService
 {
@@ -51,10 +52,12 @@ class TooltipActionService(
         if (!pointerId.IsNode)
             return;
         // The node can be gone since its card was made (a refresh)
-        var children = modelMgr.WithModel(model =>
-            model.Nodes.TryGetValue(pointerId.NodeId, out var node) ? ChildrenToShow(node) : null
+        var found = modelMgr.WithModel(model =>
+            model.Nodes.TryGetValue(pointerId.NodeId, out var node)
+                ? (Children: ChildrenToShow(node), IsHidden: node.Visibility == NodeVisibility.Hidden)
+                : ((IReadOnlyList<NodeId> Children, bool IsHidden)?)null
         );
-        if (children is null)
+        if (found is not var (children, isHidden))
             return;
 
         switch (action)
@@ -74,17 +77,23 @@ class TooltipActionService(
                     await navigationService.ShowNodeAsync(pointerId.NodeId);
                 break;
             case TooltipAction.GoTo:
-                await navigationService.ShowNodeAsync(pointerId.NodeId);
+                // A node hidden since its card was made: going to it would reveal all hidden nodes
+                if (!isHidden || viewOptions.RevealHiddenNodes)
+                    await navigationService.ShowNodeAsync(pointerId.NodeId);
                 break;
         }
     }
 
     // As a click in the middle of the line (the selection places the line's toolbar by where
-    // the line was clicked; the chip is beside it). A line no longer on screen is not selected.
+    // the line was clicked; the chip is beside it), with what a click does first
+    // (InteractionService.OnClick): the lines a closed explorer left go, and on a narrow screen
+    // the explorer folds. A line no longer on screen is not selected. One that is no stub any
+    // more since its card was made (a long press's card stays with its menu) is just selected.
     async Task SelectLineAsync(PointerId pointerId)
     {
         if (await screenService.GetBoundingRectangle(pointerId.ElementId) is not ElementBoundingRectangle bound)
             return;
+        dependenciesService.Clicked(pointerId);
         var middle = new PointerEvent { ClientX = bound.X + bound.Width / 2, ClientY = bound.Y + bound.Height / 2 };
         await selectionService.Select(pointerId, middle);
     }

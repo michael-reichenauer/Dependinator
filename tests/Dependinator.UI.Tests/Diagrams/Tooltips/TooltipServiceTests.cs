@@ -543,6 +543,10 @@ public class TooltipServiceTests
         var hiddenHtml = Html(NewService(), elementId);
         Assert.DoesNotContain($"data-tip-id=\"{NodeElement(web)}\"", hiddenHtml);
         Assert.Contains("Used byUi3Web1", Text(hiddenHtml));
+        // Revealed, it is on the diagram to go to
+        viewOptions.SetupGet(o => o.RevealHiddenNodes).Returns(true);
+        Assert.Contains($"data-tip-id=\"{NodeElement(web)}\"", Html(NewService(), elementId));
+        viewOptions.SetupGet(o => o.RevealHiddenNodes).Returns(false);
 
         // Not when the click would show nothing new: the stub is selected (its lines are shown),
         // or cycles are shown (no lines are revealed then)

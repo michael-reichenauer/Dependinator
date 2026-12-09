@@ -187,8 +187,10 @@ partial class TooltipService(
         // ones to go to (StubPlacesHtml).
         if (!crossesBorder)
         {
-            links.Add(EndChip("source", line.Source));
-            links.Add(EndChip("target", line.Target));
+            if (CanGoTo(line.Source))
+                links.Add(EndChip("source", line.Source));
+            if (CanGoTo(line.Target))
+                links.Add(EndChip("target", line.Target));
         }
         AddRow(html, links);
 
@@ -218,7 +220,7 @@ partial class TooltipService(
     // Where a stub's links come from, or go to, outside its container: the places a click on
     // the stub draws its lines to. A link between the container itself and the child (a method
     // using its own type) does not cross the border and counts as the container.
-    static string StubPlacesHtml(Line line)
+    string StubPlacesHtml(Line line)
     {
         var isIncoming = LineStub.IsIncoming(line);
         var container = isIncoming ? line.Source : line.Target;
@@ -542,12 +544,15 @@ partial class TooltipService(
     static string EndChip(string end, Node node) =>
         LinkChip(NodeElementId(node), TooltipAction.GoTo, $"{end} <b>{GroupNameHtml(node)}</b>");
 
-    // A stub's place as a name to click, which goes to it. Not a hidden one: going there would
-    // turn Reveal Hidden Nodes on.
-    static string PlaceHtml(Node node) =>
-        node.Visibility == NodeVisibility.Hidden
+    // A stub's place as a name to click, which goes to it.
+    string PlaceHtml(Node node) =>
+        !CanGoTo(node)
             ? GroupNameHtml(node)
             : $"<span class=\"dep-tt-link dep-tt-place\" {LinkAttributes(NodeElementId(node), TooltipAction.GoTo)}>{GroupNameHtml(node)}</span>";
+
+    // Going to a hidden node would turn Reveal Hidden Nodes on: no link to one, unless they
+    // are revealed already.
+    bool CanGoTo(Node node) => node.Visibility != NodeVisibility.Hidden || viewOptions.RevealHiddenNodes;
 
     static string LinkAttributes(string elementId, string action) =>
         $"data-tip-action=\"{action}\" data-tip-id=\"{HttpUtility.HtmlAttributeEncode(elementId)}\"";

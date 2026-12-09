@@ -73,7 +73,8 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   at and that node's own container. So line cards now take the pointer and linger like node
   cards. Not done (not asked): the ends of a line card's link groups ("Diagrams → Utils 346")
   as links. A press on a chip is not a press on the canvas, so an earlier go to's highlight
-  stays through "show lines".
+  stays through "show lines". The links take the pointer only in a live card and the menu
+  card: a card placed over the pointer must not take the press meant for the item under it.
 - **Line and stub hover cards (Nov 30 2026, Michael).** A line's card groups its links
   (`LinkGroups`): each side by the children of its ends' common ancestor, a child with over 90%
   of the links opened in turn (one stray link to a `System` polyfill left Demo.UI → Demo.Core as
@@ -81,7 +82,7 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   hundreds. A stub's card lists the far places instead of pairs: by where they branch off from
   the stub's own ancestors (other projects, sibling namespaces, each external library, never
   "Externals" or the stub's own solution), or inside the one other part they are all in, named in
-  the heading ("Uses in Demo.UI.Shared"). "Click to show these lines" is shown only when a click
+  the heading ("Uses in Demo.UI.Shared"). The "show lines" chip (until Dec 9 the text "Click to show these lines") is shown only when a click
   does that: a drawn stub (`LineStub.IsStub` with the shown path), not selected or explored, no
   cycles shown.
 - **A selected stub's lines (Nov 13, Michael).** Selecting a stub draws that stub's lines end
