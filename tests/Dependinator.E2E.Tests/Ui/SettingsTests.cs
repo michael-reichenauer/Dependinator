@@ -175,7 +175,44 @@ public class SettingsTests(ITestOutputHelper output) : E2ETestBase(output)
         await Expect(readsCode).ToHaveAttributeAsync("data-checked", "false");
         await readsCode.ClickAsync();
         await Expect(readsCode).ToHaveAttributeAsync("data-checked", "true");
+
+        // An AI that reads the code can change it too (a Claude Code project does by itself): it is
+        // then an AI that changes code, like Claude Code, and Improve Comments' own button.
+        ILocator changesCode = Page.GetByTestId("ai-settings-chat-changes-code");
+        await Expect(changesCode).ToHaveAttributeAsync("data-checked", "true");
+        await readsCode.ClickAsync();
+        await Expect(changesCode).ToHaveAttributeAsync("data-checked", "false");
+        await Expect(Page.GetByTestId("ai-settings-chat-changes-code-note"))
+            .ToContainTextAsync("Only an AI that can read");
+        await readsCode.ClickAsync();
+        await Expect(changesCode).ToHaveAttributeAsync("data-checked", "true");
+        await changesCode.ClickAsync();
+        await Expect(changesCode).ToHaveAttributeAsync("data-checked", "false");
         await App.CloseSettingsAsync();
+
+        await App.SelectNodeByFullNameAsync("Demo.sln");
+        await App.ClickNodeMenuItemAsync("node-menu-improve-comments");
+        await Expect(Page.GetByTestId("improve-comments-copy")).ToBeVisibleAsync();
+        await Expect(Page.GetByTestId("improve-comments-run-chat")).ToHaveCountAsync(0);
+        await Page.GetByTestId("improve-comments-cancel").ClickAsync();
+
+        await App.OpenSettingsAsync();
+        await changesCode.ClickAsync();
+        await Expect(changesCode).ToHaveAttributeAsync("data-checked", "true");
+        await App.CloseSettingsAsync();
+
+        await App.ClickNodeMenuItemAsync("node-menu-improve-comments");
+        ILocator improveWithChat = Page.GetByTestId("improve-comments-run-chat");
+        await Expect(improveWithChat).ToHaveTextAsync("Improve with your AI chat");
+        await Expect(Page.GetByTestId("improve-comments-copy")).ToHaveCountAsync(0);
+        await improveWithChat.ClickAsync();
+        await Expect(Page.GetByTestId("improve-comments-copied")).ToContainTextAsync("Paste it into your coding agent");
+        await Expect(Page.GetByTestId("improve-comments-open-chat")).ToBeVisibleAsync();
+        await Page.GetByTestId("improve-comments-providers").GetByTestId("improve-comments-menu").ClickAsync();
+        await Expect(Page.GetByTestId("improve-comments-with-chat")).ToContainTextAsync("which makes the change");
+        await Page.GetByTestId("improve-comments-with-chat").ClickAsync();
+        await Expect(Page.GetByTestId("improve-comments-with-chat")).ToHaveCountAsync(0);
+        await Page.GetByTestId("improve-comments-cancel").ClickAsync();
 
         // Copying a prompt offers to open that page.
         await App.SelectNodeByFullNameAsync("Demo.sln");

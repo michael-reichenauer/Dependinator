@@ -13,7 +13,9 @@
    (ClaudeCodeFix, where the experimental route is on) runs here, on the code as it is, on the current
    branch; "Improve with Copilot" (in VS Code) hands the prompt to Copilot Chat in agent mode, which
    makes the change in its own view. The default of the two is the button where it can run; otherwise
-   "Copy prompt" is, for any AI that can change the code. The dialog's own row only closes it: Close,
+   "Copy prompt" is, for any AI that can change the code. Your AI chat is one of them where Settings ›
+   AI says it changes the code (AiProvider.CodingChat): "Improve with your AI chat" copies the prompt
+   for it. The dialog's own row only closes it: Close,
    or Done once Claude Code changed files. *@
 <MudDialog ActionsClass="dep-ai__actions">
   <TitleContent>
@@ -66,6 +68,13 @@
                        title="Copilot Chat improves the comments in agent mode; you keep or undo each edit there"
                        data-testid="improve-comments-run-copilot">Improve with Copilot</MudButton>
           }
+          else if (Runner?.Source is AiSource.Chat)
+          {
+            <MudButton Size="Size.Small" Variant="Variant.Text" Class="dep-ai-ask" StartIcon="@AiProvider.Chat.Icon"
+                       Disabled="@(IsEmpty || IsLocked)" OnClick="CopyPromptAsync"
+                       title="Copy the prompt for your AI chat (Settings › AI), which improves the comments"
+                       data-testid="improve-comments-run-chat">Improve with your AI chat</MudButton>
+          }
           else
           {
             <MudButton Size="Size.Small" Variant="Variant.Text" Class="dep-ai-ask" StartIcon="@MudBlazor.Icons.Material.Outlined.ContentCopy"
@@ -79,7 +88,7 @@
                             TestId="improve-comments"
                             Disabled="@(IsEmpty || IsLocked)" OnChoose="ChooseAsync" OnSettingsChanged="OnSettingsChanged">
               <MoreItems>
-                @if (Runner is not null)
+                @if (Runner is not null && !choice.Offers(AiSource.Chat))
                 {
                   <MudMenuItem Icon="@MudBlazor.Icons.Material.Outlined.ContentCopy" IconColor="Color.Secondary"
                                OnClick="CopyPromptAsync" data-testid="improve-comments-copy">
@@ -171,7 +180,8 @@
   // Before the choice is read (it lists VS Code's models first), Claude Code where it can run.
   AiProvider? Runner => choice.DefaultFor(AiCapability.EditCode) ?? (CanRun ? AiProvider.ClaudeCode : null);
 
-  // The menu lists the providers that answer, greyed (only Claude Code and Copilot change code), and
+  // The menu lists the providers that answer, greyed (only Claude Code, Copilot and an AI chat set
+  // to change the code do), and
   // leads to AI settings, where Claude Code is turned on; the standalone browser app has neither.
   bool HasMenu => aiService.IsAvailable;
 
@@ -199,15 +209,18 @@
     await RefreshChoiceAsync();
   }
 
-  // An AI chat cannot change code, and Claude Code is listed only where it can run here.
+  // An AI chat that cannot change code is left out, and Claude Code is listed only where it can
+  // run here.
   async Task RefreshChoiceAsync() =>
     choice = (await aiService.GetChoiceAsync()).Where(p =>
-      p.Source is not AiSource.Chat && (p.Source is not AiSource.ClaudeCode || CanRun));
+      (p.Source is not AiSource.Chat || p.Can(AiCapability.EditCode))
+      && (p.Source is not AiSource.ClaudeCode || CanRun));
 
-  // Only Claude Code and Copilot can be chosen here (the others are greyed).
+  // Only the providers that change code can be chosen here (the others are greyed).
   Task ChooseAsync(AiProvider provider) =>
     provider.Source switch
     {
+      AiSource.Chat when !IsLocked => CopyPromptAsync(),
       AiSource.ClaudeCode when CanRun => fixPanel!.StartAsync(),
       AiSource.Copilot when !IsLocked && !isHandingToCopilot => ImproveWithCopilotAsync(),
       _ => Task.CompletedTask,

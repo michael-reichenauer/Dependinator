@@ -52,6 +52,14 @@ public sealed record AiProvider(AiSource Source, string Id, string Icon, string 
         AiCapability.Answer
     );
 
+    // Your AI chat where Settings › AI says the AI there reads and changes the code itself (a
+    // Claude Code project on claude.ai, say): a coding agent like Claude Code, asked through a
+    // copied prompt. IAiService.GetChoiceAsync offers it in place of Chat.
+    public static readonly AiProvider CodingChat = Chat with
+    {
+        Capabilities = AiCapability.Answer | AiCapability.EditCode,
+    };
+
     // In the order the menus list them.
     public static readonly IReadOnlyList<AiProvider> All = [Claude, ClaudeCode, Copilot, Chat];
 
@@ -65,6 +73,13 @@ public sealed record AiProvider(AiSource Source, string Id, string Icon, string 
 
     public bool Can(AiCapability need) => (Capabilities & need) == need;
 
+    // What a menu says under the name, by what the place needs: where your AI chat changes the
+    // code there is no answer to paste back.
+    public const string CodingChatDetail = "Copy the prompt into your AI chat, which makes the change";
+
+    public string DetailFor(AiCapability need) =>
+        Source is AiSource.Chat && need.HasFlag(AiCapability.EditCode) ? CodingChatDetail : Detail;
+
     // The main button's text: "Ask Claude Code", or "Ask Claude Code again" once it answered.
     public string AskText(bool again) =>
         Source is AiSource.Chat ? "Use your AI chat"
@@ -77,6 +92,8 @@ public sealed record AiProvider(AiSource Source, string Id, string Icon, string 
 public sealed record AiChoice(IReadOnlyList<AiProvider> Providers, AiSource? Default)
 {
     public static readonly AiChoice ChatOnly = new([AiProvider.Chat], null);
+
+    public bool Offers(AiSource source) => Providers.Any(p => p.Source == source);
 
     public bool IsDefault(AiProvider provider) => provider.Source == Default;
 

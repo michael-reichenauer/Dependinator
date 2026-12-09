@@ -75,6 +75,13 @@ interface IAiService
 
     Task SetChatReadsCodeAsync(bool readsCode);
 
+    // Whether the AI at that page also changes the code itself (Config.AiChatChangesCode, or by
+    // the address; never for an AI that cannot read the code). Your AI chat is then offered as an
+    // AI that can change code (AiProvider.CodingChat in GetChoiceAsync).
+    Task<bool> GetChatChangesCodeAsync();
+
+    Task SetChatChangesCodeAsync(bool changesCode);
+
     Task<PromptTarget> GetCopyTargetAsync();
 
     // Asks Claude (with the API key) or Claude Code for an answer matching the schema. Without a
@@ -155,23 +162,26 @@ class AiService(
 
     public async Task<AiChoice> GetChoiceAsync()
     {
-        if (!IsAvailable)
-            return AiChoice.ChatOnly;
         var config = await configService.GetAsync();
+        var chat = ChatChangesCode(config) ? AiProvider.CodingChat : AiProvider.Chat;
+        if (!IsAvailable)
+            return chat == AiProvider.Chat ? AiChoice.ChatOnly : new AiChoice([chat], null);
         // Offered with a model of Copilot's own, or one the user picked from another extension;
         // other extensions also list placeholders that cannot answer (Foundry Toolkit's).
         var models = await GetCopilotModelsAsync();
         var hasCopilot = models.Any(m => m.IsCopilots || m.Id == config.CopilotModelId);
         List<AiProvider> providers =
         [
-            .. AiProvider.All.Where(p =>
-                p.Source switch
-                {
-                    AiSource.ClaudeCode => config.UseClaudeCode,
-                    AiSource.Copilot => hasCopilot,
-                    _ => true,
-                }
-            ),
+            .. AiProvider
+                .All.Where(p =>
+                    p.Source switch
+                    {
+                        AiSource.ClaudeCode => config.UseClaudeCode,
+                        AiSource.Copilot => hasCopilot,
+                        _ => true,
+                    }
+                )
+                .Select(p => p.Source is AiSource.Chat ? chat : p),
         ];
         // A Copilot default stays while VS Code lists no model for a moment (Copilot still starting
         // or signing in), so the first ask does not take another provider as the new default.
@@ -197,31 +207,52 @@ class AiService(
         var normalized = AiChatPage.Normalize(url);
         if (!isDefault && normalized is null)
             return false;
-        // A new address decides again whether the AI there reads the code.
+        // A new address decides again whether the AI there reads and changes the code.
         await configService.SetAsync(config =>
         {
             if (config.AiChatUrl != normalized)
-                config.AiChatReadsCode = null;
+                (config.AiChatReadsCode, config.AiChatChangesCode) = (null, null);
             config.AiChatUrl = normalized;
         });
-        ChatPageChanged?.Invoke();
+        ChatChanged();
         return true;
     }
 
-    public async Task<bool> GetChatReadsCodeAsync()
+    // The page, or what the AI there can do, changed: the latter also changes what Your AI chat
+    // is offered for (GetChoiceAsync).
+    void ChatChanged()
     {
-        var config = await configService.GetAsync();
-        return config.AiChatReadsCode ?? AiChatPage.IsCodingAgent(AiChatPage.UrlOf(config.AiChatUrl));
+        ChatPageChanged?.Invoke();
+        ChoiceChanged?.Invoke();
+    }
+
+    static bool IsCodingAgentPage(Config config) => AiChatPage.IsCodingAgent(AiChatPage.UrlOf(config.AiChatUrl));
+
+    static bool ChatReadsCode(Config config) => config.AiChatReadsCode ?? IsCodingAgentPage(config);
+
+    static bool ChatChangesCode(Config config) =>
+        ChatReadsCode(config) && (config.AiChatChangesCode ?? IsCodingAgentPage(config));
+
+    public async Task<bool> GetChatReadsCodeAsync() => ChatReadsCode(await configService.GetAsync());
+
+    public async Task<bool> GetChatChangesCodeAsync() => ChatChangesCode(await configService.GetAsync());
+
+    // Saved only when it differs from what the address says.
+    public async Task SetChatChangesCodeAsync(bool changesCode)
+    {
+        await configService.SetAsync(config =>
+            config.AiChatChangesCode = changesCode == IsCodingAgentPage(config) ? null : changesCode
+        );
+        ChatChanged();
     }
 
     // Saved only when it differs from what the address says.
     public async Task SetChatReadsCodeAsync(bool readsCode)
     {
         await configService.SetAsync(config =>
-            config.AiChatReadsCode =
-                readsCode == AiChatPage.IsCodingAgent(AiChatPage.UrlOf(config.AiChatUrl)) ? null : readsCode
+            config.AiChatReadsCode = readsCode == IsCodingAgentPage(config) ? null : readsCode
         );
-        ChatPageChanged?.Invoke();
+        ChatChanged();
     }
 
     public async Task<PromptTarget> GetCopyTargetAsync() =>

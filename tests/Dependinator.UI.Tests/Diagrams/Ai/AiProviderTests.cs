@@ -25,6 +25,29 @@ public class AiProviderTests
         Assert.Null(AiChoice.ChatOnly.DefaultFor(AiCapability.ModelTools));
     }
 
+    // An AI chat that changes the code itself (Settings › AI) is a coding agent like Claude Code.
+    [Fact]
+    public void DefaultFor_ShouldBeTheAiChat_ForCodeChanges_WhenItChangesTheCode()
+    {
+        IReadOnlyList<AiProvider> providers = [AiProvider.Claude, AiProvider.ClaudeCode, AiProvider.CodingChat];
+
+        Assert.Equal(AiProvider.CodingChat, new AiChoice(providers, AiSource.Chat).DefaultFor(AiCapability.EditCode));
+        // Not the default: Claude Code, listed first, still is.
+        Assert.Equal(AiProvider.ClaudeCode, new AiChoice(providers, AiSource.Claude).DefaultFor(AiCapability.EditCode));
+        // One that only answers leaves code changes to Claude Code, as before.
+        var plain = new AiChoice([AiProvider.Claude, AiProvider.ClaudeCode, AiProvider.Chat], AiSource.Chat);
+        Assert.Equal(AiProvider.ClaudeCode, plain.DefaultFor(AiCapability.EditCode));
+        Assert.True(plain.Offers(AiSource.Chat));
+    }
+
+    [Fact]
+    public void DetailFor_ShouldSayTheAiChatMakesTheChange_WhereCodeIsChanged()
+    {
+        Assert.Equal(AiProvider.CodingChatDetail, AiProvider.CodingChat.DetailFor(AiCapability.EditCode));
+        Assert.Equal(AiProvider.Chat.Detail, AiProvider.CodingChat.DetailFor(AiCapability.Answer));
+        Assert.Equal(AiProvider.ClaudeCode.Detail, AiProvider.ClaudeCode.DetailFor(AiCapability.EditCode));
+    }
+
     [Fact]
     public void DefaultFor_ShouldBeTheFirstProvider_WhenThereIsNoDefault()
     {
