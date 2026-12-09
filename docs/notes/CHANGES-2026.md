@@ -537,6 +537,12 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   its own copy of the repository they say where the paths start, that its copy may lack local
   changes, and to make the change on a branch and open a pull request. The routes the app runs
   itself (Claude Code, Copilot) get the prompts as before.
+- **Your AI chat can change code (Dec 9).** Settings › AI has "This AI can change the code" under
+  "This AI can read the code" (on by itself for a claude.ai/code link, off without reading). With
+  both on, Your AI chat counts as an AI that changes code, like Claude Code
+  (`AiProvider.CodingChat`, `Config.AiChatChangesCode`): as the default (or where no other AI can change the code) it is the button of the
+  fix actions, "Do it" and Improve comments ("Improve with your AI chat", which copies the prompt
+  for it and offers to open its page) instead of Claude Code, and it is listed in their menus.
 - **Fix with Copilot (Nov 2).** The cycle and rule reviews offer "Fix with Copilot", and Improve
   comments "Improve with Copilot", in VS Code where Copilot is offered: the prompt goes to Copilot
   Chat in agent mode (`IVsCodeModelService.OpenAgentChatAsync`, the extension runs

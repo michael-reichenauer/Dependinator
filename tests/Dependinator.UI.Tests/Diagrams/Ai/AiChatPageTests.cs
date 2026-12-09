@@ -119,4 +119,59 @@ public class AiChatPageTests
         await service.SetChatReadsCodeAsync(true);
         Assert.Equal(PromptTarget.CodingAgent, await service.GetCopyTargetAsync());
     }
+
+    // "This AI can change the code": Your AI chat is then offered as an AI that changes code.
+    [Fact]
+    public async Task GetChoiceAsync_ShouldOfferTheAiChatForCodeChanges_WhenItReadsAndChangesTheCode()
+    {
+        var service = Service();
+        var changes = 0;
+        service.ChoiceChanged += () => changes++;
+        Assert.False(await service.GetChatChangesCodeAsync());
+        Assert.Equal(AiProvider.Chat, await ChatAsync(service));
+
+        // A Claude Code link reads and changes the code by itself.
+        await service.SetChatUrlAsync(ProjectUrl);
+        Assert.True(await service.GetChatChangesCodeAsync());
+        Assert.Equal(AiProvider.CodingChat, await ChatAsync(service));
+        Assert.Equal(1, changes);
+
+        await service.SetChatChangesCodeAsync(false);
+        Assert.False(stored.AiChatChangesCode);
+        Assert.Equal(AiProvider.Chat, await ChatAsync(service));
+        Assert.Equal(PromptTarget.CodingAgent, await service.GetCopyTargetAsync());
+
+        // Set back to what the address says, nothing is kept.
+        await service.SetChatChangesCodeAsync(true);
+        Assert.Null(stored.AiChatChangesCode);
+
+        // An AI that cannot read the code cannot change it either.
+        await service.SetChatReadsCodeAsync(false);
+        Assert.False(await service.GetChatChangesCodeAsync());
+        Assert.Equal(AiProvider.Chat, await ChatAsync(service));
+
+        // Another address: the user says it does both; a new address decides again.
+        await service.SetChatUrlAsync("https://example.com/agent");
+        await service.SetChatReadsCodeAsync(true);
+        Assert.False(await service.GetChatChangesCodeAsync());
+        await service.SetChatChangesCodeAsync(true);
+        Assert.True(stored.AiChatChangesCode);
+        Assert.Equal(AiProvider.CodingChat, await ChatAsync(service));
+        // Reading turned off and on again does not bring changing back by itself.
+        await service.SetChatReadsCodeAsync(false);
+        await service.SetChatReadsCodeAsync(true);
+        Assert.False(await service.GetChatChangesCodeAsync());
+        await service.SetChatChangesCodeAsync(true);
+        // Writing what is already there tells nobody that the choice changed.
+        var before = changes;
+        await service.SetChatChangesCodeAsync(true);
+        await service.SetChatUrlAsync("https://example.com/agent");
+        Assert.Equal(before, changes);
+        await service.SetChatUrlAsync(null);
+        Assert.Null(stored.AiChatChangesCode);
+        Assert.False(await service.GetChatChangesCodeAsync());
+    }
+
+    static async Task<AiProvider> ChatAsync(AiService service) =>
+        (await service.GetChoiceAsync()).Providers.Single(p => p.Source is AiSource.Chat);
 }

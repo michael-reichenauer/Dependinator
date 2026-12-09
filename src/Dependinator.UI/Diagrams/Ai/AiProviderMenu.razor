@@ -51,7 +51,7 @@
               <span class="dep-ai-menu__tag">default</span>
             }
           </div>
-          <div class="dep-ai-menu__detail">@(canDo ? provider.Detail : UnableText)</div>
+          <div class="dep-ai-menu__detail">@(canDo ? provider.DetailFor(Need) : UnableText)</div>
         </div>
       </MudMenuItem>
     }

@@ -20,7 +20,7 @@
                      data-testid="ai-settings">
         @foreach (var provider in AiProvider.All)
         {
-          var isOffered = choice.Providers.Contains(provider);
+          var isOffered = choice.Offers(provider.Source);
           <div class="@($"dep-ai-settings__row {(isOffered ? "" : "dep-ai-settings__row--off")}")">
             <MudRadio T="AiSource?" Value="@((AiSource?)provider.Source)" Dense="true" Disabled="@(!isOffered)"
                       Color="Color.Primary" data-testid="@($"ai-settings-default-{provider.Id}")"
@@ -108,6 +108,18 @@
                   ? "A coding agent, such as a Claude Code project: copied fix prompts ask it to make the change on a branch and open a pull request."
                   : "An AI chat that sees only the prompt: copied fix prompts include the code, and ask for the edits back.")
               </div>
+              @* Makes Your AI chat an AI that can change code, like Claude Code (AiProvider.CodingChat):
+                 as the default it is the fix buttons' and Improve Comments' own button. Only for an
+                 AI that reads the code. On by itself for a Claude Code link. *@
+              <MudSwitch T="bool" Value="chatChangesCode" ValueChanged="SetChatChangesCodeAsync" Color="Color.Primary"
+                         Label="This AI can change the code" Class="mt-1" Disabled="@(!chatReadsCode)"
+                         data-testid="ai-settings-chat-changes-code" data-checked="@(chatChangesCode ? "true" : "false")" />
+              <div class="dep-ai__route-meta" data-testid="ai-settings-chat-changes-code-note">
+                @(!chatReadsCode ? "Only an AI that can read the code can change it."
+                  : chatChangesCode
+                  ? "Treated like Claude Code: Fix, Do it and Improve comments copy their prompt for it, as the default or where no other AI can change the code."
+                  : "Fix, Do it and Improve comments use Claude Code or Copilot, with Copy prompt in their menu.")
+              </div>
             </div>
           }
           @if (provider == AiProvider.ClaudeCode && isConfirmingClaudeCode)
@@ -162,6 +174,7 @@
   string chatUrlText = "";
   string chatUrlError = "";
   bool chatReadsCode;
+  bool chatChangesCode;
   bool isDisposed;
 
   // Claude Code's names for the latest model of each kind; it has no command that lists its models.
@@ -214,7 +227,7 @@
   {
     copilotModels = await aiService.GetCopilotModelsAsync();
     choice = await aiService.GetChoiceAsync();
-    isClaudeCodeOn = choice.Providers.Contains(AiProvider.ClaudeCode);
+    isClaudeCodeOn = choice.Offers(AiSource.ClaudeCode);
     // A picked model VS Code no longer offers shows as the automatic choice, which the extension
     // then asks instead.
     var modelId = await aiService.GetCopilotModelIdAsync();
@@ -224,6 +237,13 @@
     claudeCodeModel = await aiService.GetClaudeCodeModelAsync();
     chatUrl = await aiService.GetChatUrlAsync();
     chatReadsCode = await aiService.GetChatReadsCodeAsync();
+    chatChangesCode = await aiService.GetChatChangesCodeAsync();
+  }
+
+  async Task SetChatChangesCodeAsync(bool changesCode)
+  {
+    await aiService.SetChatChangesCodeAsync(changesCode);
+    await ChangedAsync();
   }
 
   async Task SetChatReadsCodeAsync(bool readsCode)

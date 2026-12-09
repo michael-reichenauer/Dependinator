@@ -151,51 +151,97 @@ public class SettingsTests(ITestOutputHelper output) : E2ETestBase(output)
                 + " writeText: text => { window.__copiedText = text; return Promise.resolve(); } } });"
                 + " window.open = url => { window.__openedUrl = url; return null; };"
         );
-        await App.GotoMainPageAsync();
-        await App.WaitForModelRenderedAsync();
-        await App.OpenSettingsAsync();
         ILocator row = Page.GetByTestId("ai-settings-chat-url-row");
         ILocator url = Page.GetByTestId("ai-settings-chat-url");
-        await Expect(row).ToHaveAttributeAsync("data-value", "");
+        try
+        {
+            await App.GotoMainPageAsync();
+            await App.WaitForModelRenderedAsync();
+            await App.OpenSettingsAsync();
+            await Expect(row).ToHaveAttributeAsync("data-value", "");
 
-        await App.FillReliablyAsync(url, "not a page");
-        await url.PressAsync("Tab");
-        await Expect(row).ToContainTextAsync("A web address");
-        await Expect(row).ToHaveAttributeAsync("data-value", "");
+            await App.FillReliablyAsync(url, "not a page");
+            await url.PressAsync("Tab");
+            await Expect(row).ToContainTextAsync("A web address");
+            await Expect(row).ToHaveAttributeAsync("data-value", "");
 
-        // A web chat sees only the prompt; a Claude Code project reads the code itself, which decides
-        // how a copied fix prompt is written, and the user can say otherwise.
-        ILocator readsCode = Page.GetByTestId("ai-settings-chat-reads-code");
-        await Expect(readsCode).ToHaveAttributeAsync("data-checked", "false");
-        await App.FillReliablyAsync(url, ProjectUrl);
-        await url.PressAsync("Tab");
-        await Expect(row).ToHaveAttributeAsync("data-value", ProjectUrl);
-        await Expect(readsCode).ToHaveAttributeAsync("data-checked", "true");
-        await readsCode.ClickAsync();
-        await Expect(readsCode).ToHaveAttributeAsync("data-checked", "false");
-        await readsCode.ClickAsync();
-        await Expect(readsCode).ToHaveAttributeAsync("data-checked", "true");
-        await App.CloseSettingsAsync();
+            // A web chat sees only the prompt; a Claude Code project reads the code itself, which decides
+            // how a copied fix prompt is written, and the user can say otherwise.
+            ILocator readsCode = Page.GetByTestId("ai-settings-chat-reads-code");
+            await Expect(readsCode).ToHaveAttributeAsync("data-checked", "false");
+            await App.FillReliablyAsync(url, ProjectUrl);
+            await url.PressAsync("Tab");
+            await Expect(row).ToHaveAttributeAsync("data-value", ProjectUrl);
+            await Expect(readsCode).ToHaveAttributeAsync("data-checked", "true");
+            await readsCode.ClickAsync();
+            await Expect(readsCode).ToHaveAttributeAsync("data-checked", "false");
+            await readsCode.ClickAsync();
+            await Expect(readsCode).ToHaveAttributeAsync("data-checked", "true");
 
-        // Copying a prompt offers to open that page.
-        await App.SelectNodeByFullNameAsync("Demo.sln");
-        await App.ClickNodeMenuItemAsync("node-menu-about");
-        await Page.GetByTestId("about-node-copy-prompt").ClickAsync();
-        ILocator open = Page.GetByTestId("about-node-open-chat");
-        await Expect(open).ToHaveTextAsync("Open claude.ai");
-        await open.ClickAsync();
-        IJSHandle openedUrl = await Page.WaitForFunctionAsync("() => window.__openedUrl");
-        Assert.Equal(ProjectUrl, await openedUrl.JsonValueAsync<string>());
-        await Page.Keyboard.PressAsync("Escape");
-        await Expect(open).ToHaveCountAsync(0);
+            // An AI that reads the code can change it too (a Claude Code project does by itself): it is
+            // then an AI that changes code, like Claude Code, and Improve Comments' own button.
+            ILocator changesCode = Page.GetByTestId("ai-settings-chat-changes-code");
+            await Expect(changesCode).ToHaveAttributeAsync("data-checked", "true");
+            await readsCode.ClickAsync();
+            await Expect(changesCode).ToHaveAttributeAsync("data-checked", "false");
+            await Expect(Page.GetByTestId("ai-settings-chat-changes-code-note"))
+                .ToContainTextAsync("Only an AI that can read");
+            await readsCode.ClickAsync();
+            await Expect(changesCode).ToHaveAttributeAsync("data-checked", "true");
+            await changesCode.ClickAsync();
+            await Expect(changesCode).ToHaveAttributeAsync("data-checked", "false");
+            await App.CloseSettingsAsync();
 
-        // Back to claude.ai, for the tests that share the app's settings.
-        await App.OpenSettingsAsync();
-        await url.FillAsync("");
-        await url.PressAsync("Tab");
-        await Expect(row).ToHaveAttributeAsync("data-value", "");
-        await Expect(readsCode).ToHaveAttributeAsync("data-checked", "false");
-        await App.CloseSettingsAsync();
+            await App.SelectNodeByFullNameAsync("Demo.sln");
+            await App.ClickNodeMenuItemAsync("node-menu-improve-comments");
+            await Expect(Page.GetByTestId("improve-comments-copy")).ToBeVisibleAsync();
+            await Expect(Page.GetByTestId("improve-comments-run-chat")).ToHaveCountAsync(0);
+            await Page.GetByTestId("improve-comments-cancel").ClickAsync();
+
+            await App.OpenSettingsAsync();
+            await changesCode.ClickAsync();
+            await Expect(changesCode).ToHaveAttributeAsync("data-checked", "true");
+            await App.CloseSettingsAsync();
+
+            await App.ClickNodeMenuItemAsync("node-menu-improve-comments");
+            ILocator improveWithChat = Page.GetByTestId("improve-comments-run-chat");
+            await Expect(improveWithChat).ToHaveTextAsync("Improve with your AI chat");
+            await Expect(Page.GetByTestId("improve-comments-copy")).ToHaveCountAsync(0);
+            await improveWithChat.ClickAsync();
+            await Expect(Page.GetByTestId("improve-comments-copied"))
+                .ToContainTextAsync("Paste it into your coding agent");
+            await Expect(Page.GetByTestId("improve-comments-open-chat")).ToBeVisibleAsync();
+            await Page.GetByTestId("improve-comments-providers").GetByTestId("improve-comments-menu").ClickAsync();
+            await Expect(Page.GetByTestId("improve-comments-with-chat")).ToContainTextAsync("which makes the change");
+            await Page.GetByTestId("improve-comments-with-chat").ClickAsync();
+            await Expect(Page.GetByTestId("improve-comments-with-chat")).ToHaveCountAsync(0);
+            await Page.GetByTestId("improve-comments-cancel").ClickAsync();
+
+            // Copying a prompt offers to open that page.
+            await App.SelectNodeByFullNameAsync("Demo.sln");
+            await App.ClickNodeMenuItemAsync("node-menu-about");
+            await Page.GetByTestId("about-node-copy-prompt").ClickAsync();
+            ILocator open = Page.GetByTestId("about-node-open-chat");
+            await Expect(open).ToHaveTextAsync("Open claude.ai");
+            await open.ClickAsync();
+            IJSHandle openedUrl = await Page.WaitForFunctionAsync("() => window.__openedUrl");
+            Assert.Equal(ProjectUrl, await openedUrl.JsonValueAsync<string>());
+            await Page.Keyboard.PressAsync("Escape");
+            await Expect(open).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            // Back to claude.ai, also after a failure, for the tests that share the app's settings:
+            // a Claude Code address left behind changes their fix menus.
+            await App.GotoMainPageAsync();
+            await App.WaitForModelRenderedAsync();
+            await App.OpenSettingsAsync();
+            await url.FillAsync("");
+            await url.PressAsync("Tab");
+            await Expect(row).ToHaveAttributeAsync("data-value", "");
+            await Expect(Page.GetByTestId("ai-settings-chat-reads-code")).ToHaveAttributeAsync("data-checked", "false");
+            await App.CloseSettingsAsync();
+        }
     }
 
     // Opens a model select and clicks the item with the text.
