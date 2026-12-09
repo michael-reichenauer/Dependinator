@@ -103,7 +103,7 @@
           }
         </span>
         <MudButton Size="Size.Small" Variant="Variant.Text" Class="dep-ai__show-prompt" Disabled="@IsEmpty"
-                   title="Show the prompt that Claude Code gets, or that is copied" OnClick="ShowPromptAsync"
+                   title="Show the prompt that the AI gets, or that is copied" OnClick="ShowPromptAsync"
                    data-testid="improve-comments-show-prompt">Show prompt</MudButton>
       </div>
     }
@@ -266,7 +266,10 @@
 
   bool isPromptCopied;
 
-  Task ShowPromptAsync() => PromptDialog.ShowAsync(dialogService, Prompt());
+  // The prompt the main button uses: the one copied for your AI chat where that is the button.
+  async Task ShowPromptAsync() =>
+    await PromptDialog.ShowAsync(dialogService,
+      Runner?.Source is AiSource.Chat ? GetPrompt(isBelow, await aiService.GetCopyTargetAsync()) : Prompt());
 
   static string Count(int count, string one, string many) => count == 1 ? $"1 {one}" : $"{count:N0} {many}";
 

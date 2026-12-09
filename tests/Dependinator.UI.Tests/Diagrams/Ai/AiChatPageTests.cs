@@ -157,6 +157,16 @@ public class AiChatPageTests
         await service.SetChatChangesCodeAsync(true);
         Assert.True(stored.AiChatChangesCode);
         Assert.Equal(AiProvider.CodingChat, await ChatAsync(service));
+        // Reading turned off and on again does not bring changing back by itself.
+        await service.SetChatReadsCodeAsync(false);
+        await service.SetChatReadsCodeAsync(true);
+        Assert.False(await service.GetChatChangesCodeAsync());
+        await service.SetChatChangesCodeAsync(true);
+        // Writing what is already there tells nobody that the choice changed.
+        var before = changes;
+        await service.SetChatChangesCodeAsync(true);
+        await service.SetChatUrlAsync("https://example.com/agent");
+        Assert.Equal(before, changes);
         await service.SetChatUrlAsync(null);
         Assert.Null(stored.AiChatChangesCode);
         Assert.False(await service.GetChatChangesCodeAsync());
