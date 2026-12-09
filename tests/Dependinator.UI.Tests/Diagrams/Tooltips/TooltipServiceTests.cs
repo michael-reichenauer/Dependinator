@@ -91,6 +91,30 @@ public class TooltipServiceTests
         Assert.DoesNotContain("cycle", html);
     }
 
+    // The chips that count something to look at can be clicked: each names its action and node.
+    [Fact]
+    public void GetHtml_ShouldMakeTheDependencyAndChildrenChipsClickable()
+    {
+        Node service;
+        using (var model = modelMgr.UseModel())
+        {
+            var ns = AddNode(model, "App", model.Root, NodeType.Namespace);
+            service = AddNode(model, "App.Service", ns);
+            var run = AddNode(model, "App.Service.Run", service, NodeType.MethodMember);
+            var repo = AddNode(model, "App.Repo", ns);
+            var main = AddNode(model, "App.Main", ns);
+            AddLink(model, run, repo);
+            AddLink(model, main, run);
+        }
+
+        var html = Html(NewService(), NodeElement(service))!;
+
+        var id = $"data-tip-id=\"{NodeElement(service)}\"";
+        Assert.Contains($"data-tip-action=\"uses\" {id}>uses <b>1</b>", html);
+        Assert.Contains($"data-tip-action=\"usedby\" {id}>used by <b>1</b>", html);
+        Assert.Contains($"data-tip-action=\"contains\" {id}><b>1</b> member<", html);
+    }
+
     [Fact]
     public void GetHtml_ShouldNotCountAMembersOwnType_AsAUse()
     {

@@ -1,0 +1,111 @@
+using Dependinator.Core.Parsing;
+using Dependinator.UI.Diagrams.Dependencies;
+using Dependinator.UI.Diagrams.Interaction;
+using Dependinator.UI.Diagrams.Tooltips;
+using Dependinator.UI.Modeling.Models;
+using Dependinator.UI.Shared;
+using Dependinator.UI.Shared.Types;
+using Node = Dependinator.UI.Modeling.Models.Node;
+
+namespace Dependinator.UI.Tests.Diagrams.Tooltips;
+
+// A click on a chip of a node's hover card: "uses" and "used by" select the node and open its
+// dependencies and references, "contains" goes to its children; the long press menu closes.
+public class TooltipActionServiceTests
+{
+    readonly ModelMgr modelMgr = new(new StateMgr());
+    readonly Mock<ISelectionService> selection = new();
+    readonly Mock<IDependenciesService> dependencies = new();
+    readonly Mock<INavigationService> navigation = new();
+    readonly Mock<IContextMenuService> contextMenu = new();
+    readonly Node node;
+
+    public TooltipActionServiceTests()
+    {
+        using var model = modelMgr.UseModel();
+        node = new Node("App", model.Root) { Boundary = new Rect(0, 0, 100, 100), Type = NodeType.Namespace };
+        model.Root.AddChild(node);
+        model.TryAddNode(node);
+
+        // Selecting works: the node is the selection afterwards
+        selection.Setup(s => s.SelectedId).Returns(PointerId.Empty);
+        selection
+            .Setup(s => s.Select(node.Id))
+            .Callback(() => selection.Setup(s => s.SelectedId).Returns(PointerId.FromNode(node.Id)))
+            .Returns(Task.CompletedTask);
+    }
+
+    Node AddChild(Node parent, string name, NodeType type)
+    {
+        using var model = modelMgr.UseModel();
+        var child = new Node(name, parent) { Boundary = new Rect(0, 0, 100, 100), Type = type };
+        parent.AddChild(child);
+        model.TryAddNode(child);
+        return child;
+    }
+
+    TooltipActionService NewService() =>
+        new(selection.Object, dependencies.Object, navigation.Object, contextMenu.Object, modelMgr);
+
+    string ElementId => PointerId.FromNode(node.Id).ElementId;
+
+    [Fact]
+    public async Task RunAsync_ShouldSelectTheNodeAndShowItsDependencies_ForUses()
+    {
+        await NewService().RunAsync(TooltipAction.Uses, ElementId);
+
+        contextMenu.Verify(c => c.Close());
+        selection.Verify(s => s.Select(node.Id), Times.Once);
+        dependencies.Verify(d => d.ShowDependencies(), Times.Once);
+        dependencies.Verify(d => d.ShowReferences(), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldShowTheReferences_ForUsedBy_WithoutSelectingASelectedNodeAgain()
+    {
+        selection.Setup(s => s.SelectedId).Returns(PointerId.FromNode(node.Id));
+        selection.Setup(s => s.SelectedNodeCount).Returns(1);
+
+        await NewService().RunAsync(TooltipAction.UsedBy, ElementId);
+
+        selection.Verify(s => s.Select(It.IsAny<NodeId>()), Times.Never);
+        dependencies.Verify(d => d.ShowReferences(), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldGoToTheChildren_ForContains()
+    {
+        Node child = AddChild(node, "App.Service", NodeType.ClassType);
+
+        await NewService().RunAsync(TooltipAction.Contains, ElementId);
+
+        navigation.Verify(n => n.ShowNodesAsync(new[] { child.Id }), Times.Once);
+        selection.Verify(s => s.Select(It.IsAny<NodeId>()), Times.Never);
+    }
+
+    // A type's members are rows of its card, with no place of their own to go to.
+    [Fact]
+    public async Task RunAsync_ShouldGoToTheTypeItself_ForItsMembers()
+    {
+        Node type = AddChild(node, "App.Service", NodeType.ClassType);
+        AddChild(type, "App.Service.Run", NodeType.MethodMember);
+
+        await NewService().RunAsync(TooltipAction.Contains, PointerId.FromNode(type.Id).ElementId);
+
+        navigation.Verify(n => n.ShowNodeAsync(type.Id), Times.Once);
+        navigation.Verify(n => n.ShowNodesAsync(It.IsAny<IReadOnlyList<NodeId>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldDoNothing_ForANodeThatIsGone()
+    {
+        var goneId = PointerId.FromNode(NodeId.FromName("Gone")).ElementId;
+
+        await NewService().RunAsync(TooltipAction.Uses, goneId);
+        await NewService().RunAsync(TooltipAction.Contains, goneId);
+
+        selection.Verify(s => s.Select(It.IsAny<NodeId>()), Times.Never);
+        dependencies.Verify(d => d.ShowDependencies(), Times.Never);
+        navigation.Verify(n => n.ShowNodeAsync(It.IsAny<NodeId>()), Times.Never);
+    }
+}
