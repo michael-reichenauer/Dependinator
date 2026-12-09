@@ -54,7 +54,7 @@ public class CommentsPromptTests
     }
 
     [Fact]
-    public void Targets_ShouldBeTheNodesNamespacesAndTypes_AndWithIsBelowEverythingInside()
+    public void Targets_ShouldBeTheNodesNamespacesAndTypes_AndWithAllEverythingInside()
     {
         using var model = modelMgr.UseModel();
         var (app, parsing) = Setup(model);
@@ -85,7 +85,8 @@ public class CommentsPromptTests
         );
     }
 
-    // The diagram shows a pass-through namespace's children in its place, so they are the children.
+    // The diagram shows a pass-through namespace's children in its place, so they are children
+    // too, beside the namespace itself, whose comment is in the code all the same.
     [Fact]
     public void Targets_ShouldWithChildrenStepThroughAPassThroughChild()
     {
@@ -94,9 +95,28 @@ public class CommentsPromptTests
         parsing.IsPassThrough = true;
 
         Assert.Equal(
-            ["Model", "Parsing.Lexer", "Parsing.Parser"],
+            ["Model", "Parsing", "Parsing.Lexer", "Parsing.Parser"],
             CommentsPrompt.Targets([app], CommentsDepth.Children).Select(n => n.Name)
         );
+    }
+
+    [Fact]
+    public void HasChildrenScope_ShouldBeTrueOnlyWhereTheChildrenDifferFromTheOtherTwoChoices()
+    {
+        using var model = modelMgr.UseModel();
+        var (app, parsing) = Setup(model);
+        var modelNs = app.Children.Single(n => n.Name == "Model");
+
+        Assert.True(CommentsPrompt.HasChildrenScope([app]));
+        // A namespace of plain types: its children are everything inside it.
+        Assert.False(CommentsPrompt.HasChildrenScope([parsing]));
+        // A type with members only: nothing more than the type itself.
+        Assert.False(CommentsPrompt.HasChildrenScope([parsing.Children[0]]));
+
+        // With both namespaces passed through, the project's children are all there is.
+        parsing.IsPassThrough = true;
+        modelNs.IsPassThrough = true;
+        Assert.False(CommentsPrompt.HasChildrenScope([app]));
     }
 
     [Fact]

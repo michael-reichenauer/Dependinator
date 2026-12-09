@@ -66,7 +66,7 @@ public class ImproveCommentsTests(ITestOutputHelper output) : E2ETestBase(output
         await Expect(Page.GetByTestId("improve-comments-count")).ToContainTextAsync("1 project, ");
     }
 
-    // The middle choice: a namespace with its types, not the types' own nested types and so on.
+    // The middle choice: the solution with its projects, not the namespaces and types inside them.
     [E2EFact]
     public async Task ImproveComments_ShouldOfferTheNodeAndItsChildren()
     {

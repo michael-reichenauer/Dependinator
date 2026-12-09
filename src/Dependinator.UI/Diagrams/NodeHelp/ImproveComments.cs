@@ -58,11 +58,7 @@ class ImproveCommentsService(IModelMgr modelMgr, IAiService aiService, IDialogSe
             name = isSeveral ? $"the {nodes.Count} selected nodes" : nodes[0].LongName;
             // Members are children too, but have no comment to improve here.
             hasChildren = nodes.Any(n => n.DescendantsAndSelfPreOrder().Skip(1).Any(CommentsPrompt.IsCommentable));
-            // The middle choice is offered only where it differs from the other two.
-            var children = CommentsPrompt.Targets(nodes, CommentsDepth.Children).Count;
-            hasChildrenOption =
-                children > CommentsPrompt.Targets(nodes, CommentsDepth.Node).Count
-                && children < CommentsPrompt.Targets(nodes, CommentsDepth.All).Count;
+            hasChildrenOption = CommentsPrompt.HasChildrenScope(nodes);
         }
 
         var parameters = new DialogParameters<ImproveCommentsDialog>

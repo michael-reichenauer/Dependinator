@@ -42,9 +42,19 @@ static class CommentsPrompt
                 .OrderBy(n => n.Name, StringComparer.Ordinal),
         ];
 
-    // The children as the diagram shows them: those of a pass-through child stand in its place.
+    // Whether the nodes and their children are another choice than the nodes alone and than
+    // everything inside them; the dialog offers the middle choice only then.
+    public static bool HasChildrenScope(IReadOnlyList<Node> nodes)
+    {
+        var children = Targets(nodes, CommentsDepth.Children).Count;
+        return children > Targets(nodes, CommentsDepth.Node).Count
+            && children < Targets(nodes, CommentsDepth.All).Count;
+    }
+
+    // The children as the diagram shows them: those of a pass-through child count as well as the
+    // child itself, which the diagram leaves out but which has its comment in the code all the same.
     static IEnumerable<Node> ShownChildren(Node node) =>
-        node.Children.SelectMany(child => child.IsPassThrough ? ShownChildren(child) : [child]);
+        node.Children.SelectMany(child => child.IsPassThrough ? ShownChildren(child).Prepend(child) : [child]);
 
     public static bool IsCommentable(Node node) =>
         !node.IsManual
