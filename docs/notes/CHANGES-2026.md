@@ -277,6 +277,15 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   `MenuCardPlacement`). A pen held above the screen (Apple Pencil hover) shows the hover card
   like a mouse. In edit mode the node a finger pressed keeps its "+" link handle until a touch
   elsewhere, also after its menu is closed (`initTouchHover`).
+- **Clickable chips in a node's hover card (Dec 9).** The card's "uses 18", "used by 206" and
+  "contains 2" chips look like something to click, and moving to them closed the card (Michael's
+  idea). They now are: "uses" and "used by" select the node and open its dependencies and
+  references, as the node toolbar's buttons do, and "contains" goes to the node's children, which
+  opens it (a type's "members" goes to the type). The card stays for a moment after the pointer
+  leaves its node, and for as long as the pointer is on it; the chips have an outline, a pointer
+  cursor and an underline when pointed at. The rest of the card, and a line's card, are as before.
+  The card a long press shows on the iPad has the same chips to tap (`TooltipActionService`,
+  `data-tip-action`, `initTooltips` in jsInterop.js).
 - **Go to marks the node instead of selecting it (Nov 13).** Search, the dependency explorer,
   the breadcrumb, Ask and rule links, the problems, hidden nodes and path lists, notes, share links,
   the tour and VS Code following the editor used to select the node they went to, which dropped

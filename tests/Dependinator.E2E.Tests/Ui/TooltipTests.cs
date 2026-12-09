@@ -7,7 +7,8 @@ namespace Dependinator.E2E.Tests.Ui;
 
 // The hover card of a node or line (TooltipService, initTooltips in jsInterop.js): the tiles carry
 // no tooltip, and the card is built only when the mouse rests on an item; a key hides it. A stub's
-// card lists the places its lines go to and says that a click shows them.
+// card lists the places its lines go to and says that a click shows them. A node's card can be
+// entered, to click its "uses", "used by" and "contains" chips.
 public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
 {
     ILocator Card => Page.GetByTestId("diagram-tooltip");
@@ -36,6 +37,50 @@ public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
         await Page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 2);
         await Expect(Card).ToBeVisibleAsync();
         await Expect(Card).ToContainTextAsync("Method in Demo.UI.Main");
+    }
+
+    // A node's card stays while the pointer goes to it, and its "used by" chip opens the node's
+    // references, as the node toolbar's button does.
+    [E2EFact]
+    public async Task ClickingAChipOfANodesCard_ShouldShowWhatItCounts()
+    {
+        await App.GotoMainPageAsync();
+        LocatorBoundingBoxResult box = await App.WaitForStableBoxAsync(App.Node("Externals"), "The node");
+        (float x, float y) = (box.X + box.Width / 2, box.Y + box.Height / 2);
+        await Page.Mouse.MoveAsync(x - 2, y);
+        await Page.Mouse.MoveAsync(x, y);
+        await Expect(Card).ToBeVisibleAsync();
+
+        // The way to the chip leaves the node and crosses the canvas: the card waits.
+        ILocator chip = Card.Locator("[data-tip-action=usedby]");
+        LocatorBoundingBoxResult chipBox = await chip.BoundingBoxAsync()
+            ?? throw new InvalidOperationException("The chip is not rendered.");
+        await Page.Mouse.MoveAsync(chipBox.X + chipBox.Width / 2, chipBox.Y + chipBox.Height / 2, new() { Steps = 10 });
+        await Page.WaitForTimeoutAsync(1000); // Longer than the card waits, and than a new card takes
+        await Expect(Card).ToBeVisibleAsync();
+        await Expect(Card).ToContainTextAsync("Externals");
+
+        await Page.Mouse.DownAsync();
+        await Page.Mouse.UpAsync();
+        await Expect(Card).ToBeHiddenAsync();
+        await Expect(App.ExplorerHeader).ToContainTextAsync("References");
+        await Expect(Page.GetByTestId("node-toolbar")).ToBeVisibleAsync();
+        await App.CloseExplorerAsync();
+
+        // Leaving the card without going back to its node hides it after a moment.
+        await App.DeselectAsync();
+        await Page.Mouse.MoveAsync(x - 2, y);
+        await Page.Mouse.MoveAsync(x, y);
+        await Expect(Card).ToBeVisibleAsync();
+        LocatorBoundingBoxResult cardBox = await Card.BoundingBoxAsync()
+            ?? throw new InvalidOperationException("The card is not rendered.");
+        await Page.Mouse.MoveAsync(cardBox.X + 20, cardBox.Y + 10, new() { Steps = 5 });
+        await Page.Mouse.MoveAsync(
+            cardBox.X + cardBox.Width + 60,
+            cardBox.Y + cardBox.Height + 60,
+            new() { Steps = 5 }
+        );
+        await Expect(Card).ToBeHiddenAsync();
     }
 
     [E2EFact]

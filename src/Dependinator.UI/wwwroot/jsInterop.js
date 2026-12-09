@@ -685,10 +685,16 @@ export function initTouchHover(elementId) {
 // Hover card of nodes and lines: the tiles carry no tooltip text; when the mouse rests on a
 // node or line hover group (id "<id>.n" or "<id>.l") for a moment, .NET builds that one item's
 // card (TooltipService.GetTooltipHtml) and it shows near the pointer, in one reused element.
-// A press, a key, the wheel, a drag or leaving the item hides it. A finger cannot rest over an
+// A press, a key, the wheel, a drag or leaving the item hides it. A node's card has chips to
+// click ("uses 3", "used by 5", "contains 12": data-tip-action, run by Canvas.RunTooltipAction),
+// so it takes the pointer, and after the pointer leaves its item it stays for a moment
+// (tooltipGraceMs) and for as long as the pointer is on it: the way to the chips crosses other
+// items. A card with nothing to click (a line's) lets the pointer through and goes at once, as
+// before. A finger cannot rest over an
 // item without pressing it, so touch never shows this card: a long press shows the item's card
 // with its context menu instead (addLongPressListener asks tooltipTargetAt which item that is).
 const tooltipDelayMs = 600;
+const tooltipGraceMs = 350;
 const tooltipOffset = 14;
 // An open container larger than this on screen (px, its longer side) gets no card: the user is
 // then looking at its children, and the container is under the pointer wherever it rests.
@@ -723,15 +729,36 @@ export function initTooltips(elementId, dotNetRef, token) {
   let shown = null; // What the visible card is for
   let request = 0;
   let pointer = { x: 0, y: 0 };
+  let linger = null; // The timer of a card that outlives its item for a moment
+  let quiet = null; // Where a chip was clicked: no card for what is there
+
+  function hideCard() {
+    clearTimeout(linger);
+    linger = null;
+    shown = null;
+    card.hidden = true;
+  }
 
   function hide() {
     clearTimeout(timer);
     timer = null;
     hoverId = null;
     rearm = false;
-    shown = null;
     request++;
-    card.hidden = true;
+    hideCard();
+  }
+
+  // The pointer left what the card is for: a card with chips to click waits for the pointer to
+  // arrive on it, any other goes at once.
+  function dismiss() {
+    if (card.hidden) return;
+    if (!card.classList.contains("dep-tooltip-live")) return hideCard();
+    linger ??= setTimeout(hideCard, tooltipGraceMs);
+  }
+
+  function keep() {
+    clearTimeout(linger);
+    linger = null;
   }
 
   function place() {
@@ -804,10 +831,17 @@ export function initTooltips(elementId, dotNetRef, token) {
     }
     if (thisRequest !== request || hoverId !== id || !html) return;
     if (restTarget(id)?.id !== target.id) return; // Zoomed or moved while it was fetched
+    keep();
     card.innerHTML = html;
+    card.classList.toggle("dep-tooltip-live", !!card.querySelector("[data-tip-action]"));
     card.hidden = false;
     shown = target;
     place();
+    // A card too large for the window is placed over the pointer: it must not take the press
+    // meant for the item under it.
+    const box = card.getBoundingClientRect();
+    if (pointer.x >= box.left && pointer.x <= box.right && pointer.y >= box.top && pointer.y <= box.bottom)
+      card.classList.remove("dep-tooltip-live");
   }
 
   // The hover group of an element; off every item a container's name may still be under the
@@ -825,11 +859,51 @@ export function initTooltips(elementId, dotNetRef, token) {
   function onOver(event) {
     // A pen held above the screen hovers like a mouse; a finger does not.
     if (event.pointerType === "touch" || event.buttons !== 0) return hide();
+    pointer = { x: event.clientX, y: event.clientY };
     const id = hoverIdOf(event.target);
+    if (quiet) {
+      if (Math.abs(pointer.x - quiet.x) < 3 && Math.abs(pointer.y - quiet.y) < 3) {
+        hoverId = id;
+        rearm = true; // A rest after the next real move is looked at
+        return;
+      }
+      quiet = null;
+    }
     if (id === hoverId) return;
-    hide();
+    clearTimeout(timer);
+    rearm = false;
+    request++;
     hoverId = id;
+    // Back on the item of a card that was about to go (from the card, or from beside the item)
+    if (linger && restTarget(id)?.id === shown?.id) {
+      timer = null;
+      return keep();
+    }
+    dismiss();
     timer = setTimeout(() => show(id), tooltipDelayMs);
+  }
+
+  // Off the diagram: onto the card (which is no part of the svg), or away.
+  function onLeave() {
+    clearTimeout(timer);
+    timer = null;
+    hoverId = null;
+    rearm = false;
+    request++;
+    dismiss();
+  }
+
+  // On the card nothing else is rested on; it stays until the pointer leaves it.
+  function onCardEnter(event) {
+    if (event.pointerType === "touch") return;
+    onLeave();
+    keep();
+  }
+
+  // A press on a chip is its click (onChipClick); anywhere else on the card it hides the card,
+  // as a press on the diagram does.
+  function onCardDown(event) {
+    if (!event.target.closest?.("[data-tip-action]")) hide();
   }
 
   function onMove(event) {
@@ -837,12 +911,19 @@ export function initTooltips(elementId, dotNetRef, token) {
     if (event.buttons !== 0) return hide();
     // A card for a header or a name goes when the pointer leaves that place, though it is
     // still over the same item.
-    if (!card.hidden && shown?.isPlaceBound && restTarget(hoverId)?.id !== shown.id) {
-      card.hidden = true;
-      shown = null;
+    if (!card.hidden && shown?.isPlaceBound && !linger && restTarget(hoverId)?.id !== shown.id) {
+      dismiss();
       request++;
       rearm = true;
+    } else if (linger && shown?.isPlaceBound && restTarget(hoverId)?.id === shown.id) {
+      // Back on it: the card stays as it is, where it is
+      keep();
+      clearTimeout(timer);
+      timer = null;
+      rearm = false;
+      return;
     }
+    quiet = null; // A real move
     // The card waits until the mouse rests, not merely stays on one item (a large container
     // is under the pointer most of the time while zoomed in).
     if (timer || rearm) {
@@ -853,22 +934,45 @@ export function initTooltips(elementId, dotNetRef, token) {
     }
   }
 
+  // A chip of this card, or of the card a long press shows with its context menu
+  // (ContextMenu.razor, which closes with the action): both are filled with TooltipService's
+  // html, so one listener serves them.
+  function onChipClick(event) {
+    const chip = event.target.closest?.(".dep-tooltip [data-tip-action]");
+    if (!chip) return;
+    hide();
+    // The card is gone from under the pointer, which now rests on whatever was behind it:
+    // that is no rest on an item, so no card comes for it until the pointer moves on.
+    quiet = { x: event.clientX, y: event.clientY };
+    dotNetRef.invokeMethodAsync("RunTooltipAction", chip.dataset.tipAction, chip.dataset.tipId).catch(() => {});
+  }
+
   const options = { passive: true };
   svg.addEventListener("pointerover", onOver);
   svg.addEventListener("pointermove", onMove, options);
   svg.addEventListener("pointerdown", hide);
-  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("pointerleave", onLeave);
   svg.addEventListener("wheel", hide, options);
+  card.addEventListener("pointerenter", onCardEnter);
+  card.addEventListener("pointerleave", dismiss);
+  card.addEventListener("pointerdown", onCardDown);
+  card.addEventListener("wheel", hide, options);
   document.addEventListener("keydown", hide);
+  document.addEventListener("click", onChipClick);
 
   tooltipCleanup = () => {
     hide();
     svg.removeEventListener("pointerover", onOver);
     svg.removeEventListener("pointermove", onMove, options);
     svg.removeEventListener("pointerdown", hide);
-    svg.removeEventListener("pointerleave", hide);
+    svg.removeEventListener("pointerleave", onLeave);
     svg.removeEventListener("wheel", hide, options);
+    card.removeEventListener("pointerenter", onCardEnter);
+    card.removeEventListener("pointerleave", dismiss);
+    card.removeEventListener("pointerdown", onCardDown);
+    card.removeEventListener("wheel", hide, options);
     document.removeEventListener("keydown", hide);
+    document.removeEventListener("click", onChipClick);
     tooltipCleanup = null;
     tooltipOwner = null;
     tooltipTargetAt = null;

@@ -44,6 +44,24 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   `LineStub.GetDirection` turns one aside when a sibling line leaves the same anchor that way.
   The length is in the container's units (so the two stubs between neighbours stay apart at the
   layout's 60-unit gap) within pixel limits.
+- **Clickable chips in a node's hover card (Dec 9 2026, Michael's idea).** "uses", "used by"
+  and "contains" (a type's "members") are `data-tip-action` chips (`TooltipService.LinkChip`);
+  one document click listener in `initTooltips` serves the hover card and the long press's menu
+  card and calls `Canvas.RunTooltipAction` (`TooltipActionService`: select + the dependency
+  explorer, as the toolbar; "contains" is `ShowNodesAsync` of the children, since going to the
+  node itself frames it as an icon). Only a card with such chips takes the pointer
+  (`dep-tooltip-live`) and lingers (`tooltipGraceMs`) after the pointer leaves its item: the way
+  to the chips crosses other items, whose `pointerover` used to hide the card at once. A line's
+  card still lets the pointer through. In the menu card only the chips take the pointer, so a tap
+  beside them still reaches the menu's catcher. After a chip click the pointer rests on whatever
+  was behind the card, and Chromium sends a `pointerover` for it: `quiet` drops that one, or the
+  item behind got its own card 0.6 s after every click. The problem chips ("2 cycles inside")
+  are not links (the plan was to keep the rest of the card plain). Known and accepted: a wheel
+  tick or a press on the card itself only hides it (the diagram behind gets the next one). A
+  card placed over the pointer (a window too small for it) is not live. An open container too
+  large to select is gone to first (`SelectAsync`), or "uses" would do nothing from its name's
+  card. "contains" leaves out member rows and hidden children (a hidden one would turn Reveal
+  Hidden Nodes on).
 - **Line and stub hover cards (Nov 30 2026, Michael).** A line's card groups its links
   (`LinkGroups`): each side by the children of its ends' common ancestor, a child with over 90%
   of the links opened in turn (one stray link to a `System` polyfill left Demo.UI → Demo.Core as

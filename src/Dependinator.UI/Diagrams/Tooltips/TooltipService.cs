@@ -17,6 +17,7 @@ namespace Dependinator.UI.Diagrams.Tooltips;
 // kind, where it is, its description, what it uses and is used by, and its problems; a line's
 // ends, link count and what its links are (grouped, see LinkGroups), and whether it is part of a
 // cycle or breaks a rule; a stub's places outside its container, and that a click shows them.
+// A node's "uses", "used by" and "contains" chips can be clicked (TooltipActionService).
 interface ITooltipService
 {
     // The card's inner HTML for a hover group's element id ("<id>.n" or "<id>.l"), or null when
@@ -99,12 +100,14 @@ partial class TooltipService(
                 dependencyCounts[node.Id] = counts = CountDependencies(node);
             var (uses, usedBy) = counts;
             if (uses > 0)
-                chips.Add(Chip($"uses <b>{uses}</b>"));
+                chips.Add(LinkChip(node, TooltipAction.Uses, $"uses <b>{uses}</b>"));
             if (usedBy > 0)
-                chips.Add(Chip($"used by <b>{usedBy}</b>"));
+                chips.Add(LinkChip(node, TooltipAction.UsedBy, $"used by <b>{usedBy}</b>"));
             if (node.Children.Count > 0)
                 chips.Add(
-                    Chip(
+                    LinkChip(
+                        node,
+                        TooltipAction.Contains,
                         node.Type.IsType
                             ? $"<b>{node.Children.Count}</b> {Plural(node.Children.Count, "member")}"
                             : $"contains <b>{node.Children.Count}</b>"
@@ -516,6 +519,12 @@ partial class TooltipService(
 
     static string Chip(string content, string cssClass = "") =>
         $"<span class=\"dep-tt-chip {cssClass}\">{content}</span>";
+
+    // A chip to click: the card's script (initTooltips in jsInterop.js) sends its action and
+    // node to TooltipActionService.
+    static string LinkChip(Node node, string action, string content) =>
+        $"<span class=\"dep-tt-chip dep-tt-link\" data-tip-action=\"{action}\""
+        + $" data-tip-id=\"{HttpUtility.HtmlAttributeEncode(PointerId.FromNode(node.Id).ElementId)}\">{content}</span>";
 
     static string Plural(int count, string word) => count == 1 ? word : word + "s";
 

@@ -62,6 +62,28 @@ public class LongPressTests(ITestOutputHelper output) : E2ETestBase(output)
         await Expect(Page.GetByTestId("about-node-name")).ToBeVisibleAsync();
     }
 
+    // The card beside the menu has the hover card's chips: a tap on "used by" closes the menu
+    // and opens the node's references.
+    [E2EFact]
+    public async Task TappingAChipOfTheMenusCard_ShouldShowWhatItCounts()
+    {
+        if (!IsChromium)
+            return;
+        await App.GotoMainPageAsync();
+        ICDPSession touch = await Context.NewCDPSessionAsync(Page);
+        (double x, double y) = await CenterOfAsync(App.Node("Externals"));
+
+        await TouchAsync(touch, "touchStart", (x, y));
+        await Expect(Card).ToBeVisibleAsync();
+        await TouchAsync(touch, "touchEnd");
+
+        (double chipX, double chipY) = await CenterOfAsync(Card.Locator("[data-tip-action=usedby]"));
+        await TouchAsync(touch, "touchStart", (chipX, chipY));
+        await TouchAsync(touch, "touchEnd");
+        await Expect(Menu).ToHaveCountAsync(0);
+        await Expect(App.ExplorerHeader).ToContainTextAsync("References");
+    }
+
     [E2EFact]
     public async Task HoldingAFingerOnTheCanvas_ShouldOpenTheCanvasMenu_AndDraggingItAwayShouldPan()
     {
