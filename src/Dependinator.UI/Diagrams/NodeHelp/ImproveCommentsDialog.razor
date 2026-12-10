@@ -5,7 +5,7 @@
 @inject IAiService aiService
 
 @* Improve Comments (ImproveCommentsService): an AI that can change the code adds or rewrites the
-   comments of a node's namespaces and types and the descriptions of its projects, or of everything inside it, which the diagram shows as
+   comments of a node's namespaces and types and the descriptions of its projects, or of its children too, or of everything inside it, which the diagram shows as
    their descriptions. The scope shows how many that is and in how many files, with a warning when
    one run may not finish in time. Under it, the AI section looks like the review dialogs' (AiOpinion):
    one button for the AI that does it, the provider menu beside it (AiProviderMenu, with "Copy prompt"
@@ -13,7 +13,9 @@
    (ClaudeCodeFix, where the experimental route is on) runs here, on the code as it is, on the current
    branch; "Improve with Copilot" (in VS Code) hands the prompt to Copilot Chat in agent mode, which
    makes the change in its own view. The default of the two is the button where it can run; otherwise
-   "Copy prompt" is, for any AI that can change the code. The dialog's own row only closes it: Close,
+   "Copy prompt" is, for any AI that can change the code. Your AI chat is one of them where Settings ›
+   AI says it changes the code (AiProvider.CodingChat): "Improve with your AI chat" copies the prompt
+   for it. The dialog's own row only closes it: Close,
    or Done once Claude Code changed files. *@
 <MudDialog ActionsClass="dep-ai__actions">
   <TitleContent>
@@ -27,13 +29,19 @@
     </div>
     @if (HasChildren)
     {
-      <MudRadioGroup T="bool" Value="isBelow" ValueChanged="SetBelow" Disabled="@IsLocked" Class="mt-2"
+      <MudRadioGroup T="CommentsDepth" Value="depth" ValueChanged="SetDepth" Disabled="@IsLocked" Class="mt-2"
                      data-testid="improve-comments-scope">
-        <MudRadio T="bool" Value="false" Dense="true" data-testid="improve-comments-only">
+        <MudRadio T="CommentsDepth" Value="CommentsDepth.Node" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-only">
           @(IsSeveral ? "Only the selected nodes" : $"Only {Name}")
         </MudRadio>
-        <MudRadio T="bool" Value="true" Dense="true" data-testid="improve-comments-below">
-          @(IsSeveral ? "The selected nodes and everything inside them" : $"{Name} and everything inside it")
+        @if (HasChildrenOption)
+        {
+          <MudRadio T="CommentsDepth" Value="CommentsDepth.Children" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-children">
+            @(IsSeveral ? "The selected nodes and their children" : $"{Name} and its children")
+          </MudRadio>
+        }
+        <MudRadio T="CommentsDepth" Value="CommentsDepth.All" Dense="true" Class="dep-comments-scope__row" data-testid="improve-comments-below">
+          @(IsSeveral ? "The selected nodes and everything inside them, at all levels" : $"{Name} and everything inside it, at all levels")
         </MudRadio>
       </MudRadioGroup>
     }
@@ -66,6 +74,13 @@
                        title="Copilot Chat improves the comments in agent mode; you keep or undo each edit there"
                        data-testid="improve-comments-run-copilot">Improve with Copilot</MudButton>
           }
+          else if (Runner?.Source is AiSource.Chat)
+          {
+            <MudButton Size="Size.Small" Variant="Variant.Text" Class="dep-ai-ask" StartIcon="@AiProvider.Chat.Icon"
+                       Disabled="@(IsEmpty || IsLocked)" OnClick="CopyPromptAsync"
+                       title="Copy the prompt for your AI chat (Settings › AI), which improves the comments"
+                       data-testid="improve-comments-run-chat">Improve with your AI chat</MudButton>
+          }
           else
           {
             <MudButton Size="Size.Small" Variant="Variant.Text" Class="dep-ai-ask" StartIcon="@MudBlazor.Icons.Material.Outlined.ContentCopy"
@@ -79,7 +94,7 @@
                             TestId="improve-comments"
                             Disabled="@(IsEmpty || IsLocked)" OnChoose="ChooseAsync" OnSettingsChanged="OnSettingsChanged">
               <MoreItems>
-                @if (Runner is not null)
+                @if (Runner is not null && !choice.Offers(AiSource.Chat))
                 {
                   <MudMenuItem Icon="@MudBlazor.Icons.Material.Outlined.ContentCopy" IconColor="Color.Secondary"
                                OnClick="CopyPromptAsync" data-testid="improve-comments-copy">
@@ -94,7 +109,7 @@
           }
         </span>
         <MudButton Size="Size.Small" Variant="Variant.Text" Class="dep-ai__show-prompt" Disabled="@IsEmpty"
-                   title="Show the prompt that Claude Code gets, or that is copied" OnClick="ShowPromptAsync"
+                   title="Show the prompt that the AI gets, or that is copied" OnClick="ShowPromptAsync"
                    data-testid="improve-comments-show-prompt">Show prompt</MudButton>
       </div>
     }
@@ -144,16 +159,19 @@
   [Parameter] public bool IsSeveral { get; set; }
   [Parameter] public bool HasChildren { get; set; }
 
+  // Whether "and its children" differs from the node alone and from everything inside it.
+  [Parameter] public bool HasChildrenOption { get; set; }
+
   // Whether "Improve with Claude Code" can run here: the route is on and the model has a folder.
   [Parameter] public bool CanRun { get; set; }
 
-  [Parameter, EditorRequired] public Func<bool, CommentsScope> GetScope { get; set; } = null!;
-  // The prompt for the scope (isBelow) and who it is for (PromptTarget).
-  [Parameter, EditorRequired] public Func<bool, PromptTarget, string> GetPrompt { get; set; } = null!;
+  [Parameter, EditorRequired] public Func<CommentsDepth, CommentsScope> GetScope { get; set; } = null!;
+  // The prompt for the scope (CommentsDepth) and who it is for (PromptTarget).
+  [Parameter, EditorRequired] public Func<CommentsDepth, PromptTarget, string> GetPrompt { get; set; } = null!;
 
   ClaudeCodeFix? fixPanel;
   AiChoice choice = AiChoice.ChatOnly;
-  bool isBelow;
+  CommentsDepth depth;
   CommentsScope scope = new(0, 0);
   string? copyNote;
   string? copilotError;
@@ -171,7 +189,8 @@
   // Before the choice is read (it lists VS Code's models first), Claude Code where it can run.
   AiProvider? Runner => choice.DefaultFor(AiCapability.EditCode) ?? (CanRun ? AiProvider.ClaudeCode : null);
 
-  // The menu lists the providers that answer, greyed (only Claude Code and Copilot change code), and
+  // The menu lists the providers that answer, greyed (only Claude Code, Copilot and an AI chat set
+  // to change the code do), and
   // leads to AI settings, where Claude Code is turned on; the standalone browser app has neither.
   bool HasMenu => aiService.IsAvailable;
 
@@ -194,20 +213,23 @@
   // A node with children starts with everything inside it: commenting a namespace alone is rarely the point.
   protected override async Task OnInitializedAsync()
   {
-    isBelow = HasChildren;
-    scope = GetScope(isBelow);
+    depth = HasChildren ? CommentsDepth.All : CommentsDepth.Node;
+    scope = GetScope(depth);
     await RefreshChoiceAsync();
   }
 
-  // An AI chat cannot change code, and Claude Code is listed only where it can run here.
+  // An AI chat that cannot change code is left out, and Claude Code is listed only where it can
+  // run here.
   async Task RefreshChoiceAsync() =>
     choice = (await aiService.GetChoiceAsync()).Where(p =>
-      p.Source is not AiSource.Chat && (p.Source is not AiSource.ClaudeCode || CanRun));
+      (p.Source is not AiSource.Chat || p.Can(AiCapability.EditCode))
+      && (p.Source is not AiSource.ClaudeCode || CanRun));
 
-  // Only Claude Code and Copilot can be chosen here (the others are greyed).
+  // Only the providers that change code can be chosen here (the others are greyed).
   Task ChooseAsync(AiProvider provider) =>
     provider.Source switch
     {
+      AiSource.Chat when !IsLocked => CopyPromptAsync(),
       AiSource.ClaudeCode when CanRun => fixPanel!.StartAsync(),
       AiSource.Copilot when !IsLocked && !isHandingToCopilot => ImproveWithCopilotAsync(),
       _ => Task.CompletedTask,
@@ -230,22 +252,22 @@
   // run also needs the model's folder, which the dialog is given when it opens.
   Task OnSettingsChanged() => RefreshChoiceAsync();
 
-  void SetBelow(bool value)
+  void SetDepth(CommentsDepth value)
   {
-    isBelow = value;
-    scope = GetScope(isBelow);
+    depth = value;
+    scope = GetScope(depth);
     copyNote = null;
     isPromptCopied = false;
     copilotError = null;
   }
 
-  string Prompt() => GetPrompt(isBelow, PromptTarget.LocalAgent);
+  string Prompt() => GetPrompt(depth, PromptTarget.LocalAgent);
 
   async Task CopyPromptAsync()
   {
     copilotError = null;
     var target = await aiService.GetCopyTargetAsync();
-    isPromptCopied = await clipboardService.CopyAsync(GetPrompt(isBelow, target));
+    isPromptCopied = await clipboardService.CopyAsync(GetPrompt(depth, target));
     copyNote = isPromptCopied
       ? PromptTargets.CopiedNote(target, "the diagram shows the new comments.", "The prompt")
       : "Could not copy to the clipboard.";
@@ -253,7 +275,10 @@
 
   bool isPromptCopied;
 
-  Task ShowPromptAsync() => PromptDialog.ShowAsync(dialogService, Prompt());
+  // The prompt the main button uses: the one copied for your AI chat where that is the button.
+  async Task ShowPromptAsync() =>
+    await PromptDialog.ShowAsync(dialogService,
+      Runner?.Source is AiSource.Chat ? GetPrompt(depth, await aiService.GetCopyTargetAsync()) : Prompt());
 
   static string Count(int count, string one, string many) => count == 1 ? $"1 {one}" : $"{count:N0} {many}";
 

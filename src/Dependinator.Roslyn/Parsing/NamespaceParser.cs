@@ -3,6 +3,10 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Makes the namespace nodes of a project, with the comments above their `namespace` lines as
+// descriptions and `-> Target: text` lines as line descriptions. When several files comment
+// the same namespace, each comment is shown after its file and line, so the user sees where
+// to fix it.
 static class NamespaceParser
 {
     public static IEnumerable<Item> ParseNamespaces(Compilation compilation, string moduleName)

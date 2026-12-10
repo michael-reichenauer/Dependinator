@@ -87,8 +87,36 @@ public class TooltipServiceTests
         Assert.DoesNotContain("<the>", NewService().GetHtml(NodeElement(service))); // Encoded
         Assert.Contains("uses <b>1</b>", html);
         Assert.Contains("used by <b>1</b>", html);
+        // "Used by" comes first, as its lines come in from the left.
+        Assert.True(
+            html.IndexOf("used by <b>", StringComparison.Ordinal) < html.IndexOf(">uses <b>", StringComparison.Ordinal)
+        );
         Assert.Contains("<b>2</b> members", html);
         Assert.DoesNotContain("cycle", html);
+    }
+
+    // The chips that count something to look at can be clicked: each names its action and node.
+    [Fact]
+    public void GetHtml_ShouldMakeTheDependencyAndChildrenChipsClickable()
+    {
+        Node service;
+        using (var model = modelMgr.UseModel())
+        {
+            var ns = AddNode(model, "App", model.Root, NodeType.Namespace);
+            service = AddNode(model, "App.Service", ns);
+            var run = AddNode(model, "App.Service.Run", service, NodeType.MethodMember);
+            var repo = AddNode(model, "App.Repo", ns);
+            var main = AddNode(model, "App.Main", ns);
+            AddLink(model, run, repo);
+            AddLink(model, main, run);
+        }
+
+        var html = Html(NewService(), NodeElement(service))!;
+
+        var id = $"data-tip-id=\"{NodeElement(service)}\"";
+        Assert.Contains($"data-tip-action=\"uses\" {id}>uses <b>1</b>", html);
+        Assert.Contains($"data-tip-action=\"usedby\" {id}>used by <b>1</b>", html);
+        Assert.Contains($"data-tip-action=\"contains\" {id}><b>1</b> member<", html);
     }
 
     [Fact]
@@ -318,7 +346,7 @@ public class TooltipServiceTests
         Assert.DoesNotContain("dep-tt-count", html);
         Assert.DoesNotContain("more", html);
         Assert.Contains("part of a cycle", html);
-        Assert.DoesNotContain("Click to show", html); // No stub
+        Assert.DoesNotContain("showlines", html); // No stub
     }
 
     // A line of many links says what they are, not which three come first: the links grouped
@@ -450,18 +478,48 @@ public class TooltipServiceTests
         Assert.Contains("Uses in NUsed1", Text(outgoingHtml));
     }
 
-    // A stub lists the places outside its container that its links come from: what a click on
-    // it draws lines to, which the card says.
+    // A line's ends are often out of view: its card has a chip for each that goes there.
     [Fact]
-    public void GetHtml_ShouldListAStubsPlacesOutside_AndSayThatAClickShowsTheLines()
+    public void GetHtml_ShouldGiveALineChipsThatGoToItsSourceAndTarget()
+    {
+        Line line;
+        Node source,
+            target;
+        using (var model = modelMgr.UseModel())
+        {
+            source = AddNode(model, "Ui", model.Root, NodeType.Namespace);
+            target = AddNode(model, "Core", model.Root, NodeType.Namespace);
+            AddLink(model, AddNode(model, "Ui.View", source), AddNode(model, "Core.Model", target));
+            line = model.Lines.Values.Single(l => l.Source == source && l.Target == target);
+        }
+
+        var html = Html(NewService(), PointerId.FromLine(line.Id).ElementId);
+
+        Assert.Contains(
+            $"data-tip-action=\"goto\" data-tip-id=\"{NodeElement(source)}\">source <b>Ui</b></span>",
+            html
+        );
+        Assert.Contains(
+            $"data-tip-action=\"goto\" data-tip-id=\"{NodeElement(target)}\">target <b>Core</b></span>",
+            html
+        );
+        Assert.DoesNotContain("showlines", html);
+    }
+
+    // A stub lists the places outside its container that its links come from, each a name to
+    // click that goes there: what a click on the stub draws lines to, which a chip does too.
+    [Fact]
+    public void GetHtml_ShouldListAStubsPlacesOutsideAsLinks_WithAChipThatShowsTheLines()
     {
         Line stub;
+        Node ui,
+            web;
         using (var model = modelMgr.UseModel())
         {
             var core = AddNode(model, "Core", model.Root, NodeType.Namespace);
             var used = AddNode(model, "Core.Used", core);
-            var ui = AddNode(model, "Ui", model.Root, NodeType.Namespace);
-            var web = AddNode(model, "Web", model.Root, NodeType.Namespace);
+            ui = AddNode(model, "Ui", model.Root, NodeType.Namespace);
+            web = AddNode(model, "Web", model.Root, NodeType.Namespace);
             foreach (var i in Enumerable.Range(0, 3))
                 AddLink(model, AddNode(model, $"Ui.U{i}", ui), used);
             AddLink(model, AddNode(model, "Web.Host", web), used);
@@ -473,18 +531,37 @@ public class TooltipServiceTests
 
         Assert.Contains("4 links", html);
         Assert.Contains("Used byUi3Web1", Text(html));
-        Assert.Contains("Click to show these lines", html);
+        var showLines = $"data-tip-action=\"showlines\" data-tip-id=\"{elementId}\"";
+        Assert.Contains(showLines, html);
+        Assert.Contains("show lines", Text(html));
+        Assert.Contains(
+            $"<span class=\"dep-tt-link dep-tt-place\" data-tip-action=\"goto\" data-tip-id=\"{NodeElement(ui)}\">Ui</span>",
+            html
+        );
+        // Its ends are the node and the node's own container: no chips for those
+        Assert.DoesNotContain("source", Text(html));
+
+        // A hidden place is no link: going to it would reveal all hidden nodes
+        using (var model = modelMgr.UseModel())
+            web.SetUserVisibility(NodeVisibility.Hidden);
+        var hiddenHtml = Html(NewService(), elementId);
+        Assert.DoesNotContain($"data-tip-id=\"{NodeElement(web)}\"", hiddenHtml);
+        Assert.Contains("Used byUi3Web1", Text(hiddenHtml));
+        // Revealed, it is on the diagram to go to
+        viewOptions.SetupGet(o => o.RevealHiddenNodes).Returns(true);
+        Assert.Contains($"data-tip-id=\"{NodeElement(web)}\"", Html(NewService(), elementId));
+        viewOptions.SetupGet(o => o.RevealHiddenNodes).Returns(false);
 
         // Not when the click would show nothing new: the stub is selected (its lines are shown),
         // or cycles are shown (no lines are revealed then)
         using (var model = modelMgr.UseModel())
             stub.IsSelected = true;
-        Assert.DoesNotContain("Click to show", Html(NewService(), elementId));
+        Assert.DoesNotContain(showLines, Html(NewService(), elementId));
 
         using (var model = modelMgr.UseModel())
             stub.IsSelected = false;
         viewOptions.SetupGet(o => o.IsCyclesShown).Returns(true);
-        Assert.DoesNotContain("Click to show", Html(NewService(), elementId));
+        Assert.DoesNotContain(showLines, Html(NewService(), elementId));
     }
 
     // What a node uses all around it is grouped by where it branches off from the node's own

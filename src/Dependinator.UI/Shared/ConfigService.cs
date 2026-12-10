@@ -94,6 +94,12 @@ class Config
     // repository), which decides how a copied prompt that changes code is written (PromptTarget);
     // none: decided by the address (AiChatPage.IsCodingAgent).
     public bool? AiChatReadsCode { get; set; }
+
+    // Whether the AI at that page also changes the code itself, which makes Your AI chat an AI
+    // that can change code, like Claude Code (AiProvider.CodingChat): the fix buttons and Improve
+    // Comments use it when it is the default. Only with an AI that reads the code; none: decided
+    // by the address (AiChatPage.IsCodingAgent).
+    public bool? AiChatChangesCode { get; set; }
 }
 
 interface IConfigService

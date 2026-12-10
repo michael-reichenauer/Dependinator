@@ -2,6 +2,10 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Decides which types and namespaces stay out of the model: framework types (System.*,
+// Microsoft.*), unresolved and anonymous types, Razor's helper types and source-generator
+// output. The parsers ask it before making a node or a link, so the diagram shows the user's
+// code and the libraries it uses without framework noise.
 static class IgnoredTypes
 {
     public static bool IsIgnored(INamedTypeSymbol symbol, string? typeName = null)

@@ -37,6 +37,9 @@ partial class Canvas : ComponentBase, IUIComponent, IDisposable
     Tooltips.ITooltipService tooltipService { get; init; } = null!;
 
     [Inject]
+    Tooltips.ITooltipActionService tooltipActionService { get; init; } = null!;
+
+    [Inject]
     Interaction.IHighlightService highlightService { get; init; } = null!;
 
     // A go to's brackets pulse for a moment when the view lands (dep-highlight in the style below).
@@ -193,6 +196,20 @@ partial class Canvas : ComponentBase, IUIComponent, IDisposable
             // A tooltip is never worth an error in the UI; the card just does not show.
             Log.Warn($"No tooltip for {elementId}: {e.Message}");
             return null;
+        }
+    }
+
+    // A click on one of the card's chips ("uses 3"; onChipClick in jsInterop.js).
+    [JSInvokable]
+    public async Task RunTooltipAction(string action, string elementId)
+    {
+        try
+        {
+            await tooltipActionService.RunAsync(action, elementId);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Tooltip action {action} failed for {elementId}: {e.Message}");
         }
     }
 

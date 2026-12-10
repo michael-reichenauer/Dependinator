@@ -22,8 +22,12 @@
     "ghcr.io/devcontainers/features/node:1": {
       "version": "22"
     },
+    // installTools is off: the feature installs its default tools (flake8, pylint, ...) with pipx,
+    // and since pipx 1.19.3 that step fails the whole build with "Cannot write the shared pip
+    // path" (devcontainers/features#1784). Nothing here uses those tools; Python and pip stay.
     "ghcr.io/devcontainers/features/python:1": {
-      "version": "3.12"
+      "version": "3.12",
+      "installTools": false
     },
     "ghcr.io/azure/azure-dev/azd:0": {
       "version": "latest"

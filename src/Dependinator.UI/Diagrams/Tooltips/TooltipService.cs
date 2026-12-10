@@ -16,7 +16,10 @@ namespace Dependinator.UI.Diagrams.Tooltips;
 // on an item, one item at a time, so the diagram tiles carry no tooltip text at all: a node's
 // kind, where it is, its description, what it uses and is used by, and its problems; a line's
 // ends, link count and what its links are (grouped, see LinkGroups), and whether it is part of a
-// cycle or breaks a rule; a stub's places outside its container, and that a click shows them.
+// cycle or breaks a rule; a stub's places outside its container.
+// Chips and names can be clicked (TooltipActionService): a node's "uses", "used by" and
+// "contains", a line's "source" and "target" (go to that end), a stub's "show lines" (what a
+// click on the stub does) and each of its places (go to it).
 interface ITooltipService
 {
     // The card's inner HTML for a hover group's element id ("<id>.n" or "<id>.l"), or null when
@@ -98,13 +101,16 @@ partial class TooltipService(
             if (!dependencyCounts.TryGetValue(node.Id, out var counts))
                 dependencyCounts[node.Id] = counts = CountDependencies(node);
             var (uses, usedBy) = counts;
-            if (uses > 0)
-                chips.Add(Chip($"uses <b>{uses}</b>"));
+            // "Used by" first: those lines come in from the left, the "uses" lines go out to the right.
             if (usedBy > 0)
-                chips.Add(Chip($"used by <b>{usedBy}</b>"));
+                chips.Add(LinkChip(NodeElementId(node), TooltipAction.UsedBy, $"used by <b>{usedBy}</b>"));
+            if (uses > 0)
+                chips.Add(LinkChip(NodeElementId(node), TooltipAction.Uses, $"uses <b>{uses}</b>"));
             if (node.Children.Count > 0)
                 chips.Add(
-                    Chip(
+                    LinkChip(
+                        NodeElementId(node),
+                        TooltipAction.Contains,
                         node.Type.IsType
                             ? $"<b>{node.Children.Count}</b> {Plural(node.Children.Count, "member")}"
                             : $"contains <b>{node.Children.Count}</b>"
@@ -171,10 +177,23 @@ partial class TooltipService(
             chips.Add(Chip("✕ breaks a rule", "dep-tt-err"));
         AddRow(html, chips);
 
-        // Selecting a stub draws its lines (LineReveal), which nothing on the stub says. Not
-        // while its lines are shown already, nor while cycles are shown (no reveal then).
+        List<string> links = [];
+        // Selecting a stub draws its lines (LineReveal), which nothing on the stub says: the
+        // chip does what a click on the stub does. Not while its lines are shown already, nor
+        // while cycles are shown (no reveal then).
         if (LineStub.IsStub(line, isOnPath) && !line.IsSelected && !line.IsExplored && !viewOptions.IsCyclesShown)
-            html.Append("<div class=\"dep-tt-hint\">Click to show these lines</div>");
+            links.Add(LinkChip(PointerId.FromLine(line.Id).ElementId, TooltipAction.ShowLines, "show <b>lines</b>"));
+        // A line's ends are often far apart or out of view. A line across a container's border
+        // ends at the node it was rested at and that node's own container: its places are the
+        // ones to go to (StubPlacesHtml).
+        if (!crossesBorder)
+        {
+            if (CanGoTo(line.Source))
+                links.Add(EndChip("source", line.Source));
+            if (CanGoTo(line.Target))
+                links.Add(EndChip("target", line.Target));
+        }
+        AddRow(html, links);
 
         return html.ToString();
     }
@@ -202,7 +221,7 @@ partial class TooltipService(
     // Where a stub's links come from, or go to, outside its container: the places a click on
     // the stub draws its lines to. A link between the container itself and the child (a method
     // using its own type) does not cross the border and counts as the container.
-    static string StubPlacesHtml(Line line)
+    string StubPlacesHtml(Line line)
     {
         var isIncoming = LineStub.IsIncoming(line);
         var container = isIncoming ? line.Source : line.Target;
@@ -237,7 +256,7 @@ partial class TooltipService(
         var shown = Shown(places);
         var html = new StringBuilder($"<div class=\"dep-tt-sec\"><div class=\"dep-tt-kind\">{heading}</div>");
         foreach (var place in shown)
-            html.Append(GroupRowHtml($"<span>{GroupNameHtml(place.Node)}</span>", place.Count, hasCount: true));
+            html.Append(GroupRowHtml($"<span>{PlaceHtml(place.Node)}</span>", place.Count, hasCount: true));
         html.Append(MoreHtml(places.Count - shown.Count, places.Skip(shown.Count).Sum(place => place.Count)));
         return html.Append("</div>").ToString();
     }
@@ -516,6 +535,30 @@ partial class TooltipService(
 
     static string Chip(string content, string cssClass = "") =>
         $"<span class=\"dep-tt-chip {cssClass}\">{content}</span>";
+
+    // A chip to click: the card's script (initTooltips in jsInterop.js) sends its action and
+    // the element id of its node or line to TooltipActionService.
+    static string LinkChip(string elementId, string action, string content) =>
+        $"<span class=\"dep-tt-chip dep-tt-link\" {LinkAttributes(elementId, action)}>{content}</span>";
+
+    // "source Demo.UI": goes to that end of a line.
+    static string EndChip(string end, Node node) =>
+        LinkChip(NodeElementId(node), TooltipAction.GoTo, $"{end} <b>{GroupNameHtml(node)}</b>");
+
+    // A stub's place as a name to click, which goes to it.
+    string PlaceHtml(Node node) =>
+        !CanGoTo(node)
+            ? GroupNameHtml(node)
+            : $"<span class=\"dep-tt-link dep-tt-place\" {LinkAttributes(NodeElementId(node), TooltipAction.GoTo)}>{GroupNameHtml(node)}</span>";
+
+    // Going to a hidden node would turn Reveal Hidden Nodes on: no link to one, unless they
+    // are revealed already.
+    bool CanGoTo(Node node) => node.Visibility != NodeVisibility.Hidden || viewOptions.RevealHiddenNodes;
+
+    static string LinkAttributes(string elementId, string action) =>
+        $"data-tip-action=\"{action}\" data-tip-id=\"{HttpUtility.HtmlAttributeEncode(elementId)}\"";
+
+    static string NodeElementId(Node node) => PointerId.FromNode(node.Id).ElementId;
 
     static string Plural(int count, string word) => count == 1 ? word : word + "s";
 

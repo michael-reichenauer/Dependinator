@@ -7,7 +7,9 @@
    (AiProviderMenu, Need EditCode: providers that cannot change code are greyed) with "Copy fix
    prompt" added. The button is the default provider where it can change code here, or else the
    first that can (Claude Code before Copilot); where none can (the browser app, Claude Code off) it
-   is "Copy fix prompt", for any AI that can. Claude Code runs in the dialog (its ClaudeCodeFix
+   is "Copy fix prompt", for any AI that can. Your AI chat counts as one that can where Settings ›
+   AI says it changes the code (AiProvider.CodingChat, a Claude Code project on claude.ai, say):
+   "Fix with your AI chat" copies the prompt for it, as "Copy fix prompt" does. Claude Code runs in the dialog (its ClaudeCodeFix
    panel, OnClaudeCode); Copilot gets the prompt in Copilot Chat's agent mode (OnCopilot). Choosing
    a provider in the menu fixes with it once; the default stays. The button waits for the choice
    (in VS Code it lists VS Code's models first), so a quick click cannot start another provider than
@@ -29,6 +31,13 @@
                title="Copilot Chat makes the change in agent mode; you keep or undo each edit there"
                data-testid="@($"{TestId}-fix-copilot")">@Verb with Copilot</MudButton>
   }
+  else if (Runner?.Source is AiSource.Chat)
+  {
+    <MudButton Variant="Variant.Text" Class="dep-ai-ask" StartIcon="@AiProvider.Chat.Icon"
+               Disabled="@(IsBusy || !isChoiceRead)" OnClick="OnCopy"
+               title="Copy the prompt for your AI chat (Settings › AI), which makes the change"
+               data-testid="@($"{TestId}-fix-chat")">@Verb with your AI chat</MudButton>
+  }
   else
   {
     <MudButton Variant="Variant.Text" Class="dep-ai-ask" StartIcon="@MudBlazor.Icons.Material.Outlined.ContentCopy"
@@ -41,7 +50,7 @@
                     TestId="@($"{TestId}-fix")" Disabled="@IsBusy" OnChoose="ChooseAsync"
                     OnSettingsChanged="RefreshChoiceAsync">
       <MoreItems>
-        @if (Runner is not null)
+        @if (Runner is not null && !choice.Offers(AiSource.Chat))
         {
           <MudMenuItem Icon="@MudBlazor.Icons.Material.Outlined.ContentCopy" IconColor="Color.Secondary"
                        OnClick="OnCopy" data-testid="@($"{TestId}-copy-fix")">
@@ -57,7 +66,7 @@
 </span>
 
 @code {
-  // The test id prefix: "<prefix>-fix-claude-code", "<prefix>-fix-copilot", "<prefix>-copy-fix",
+  // The test id prefix: "<prefix>-fix-claude-code", "<prefix>-fix-copilot", "<prefix>-fix-chat", "<prefix>-copy-fix",
   // and the menu's "<prefix>-fix-menu" and "<prefix>-fix-with-<provider id>".
   [Parameter, EditorRequired] public string TestId { get; set; } = "";
 
@@ -115,19 +124,21 @@
 
   public void Dispose() => aiService.ChoiceChanged -= OnChoiceChanged;
 
-  // An AI chat cannot change code (its route is "Copy fix prompt"), and Claude Code is listed only
-  // where it can run here.
+  // An AI chat that cannot change code is left out (its route is "Copy fix prompt"), and Claude
+  // Code is listed only where it can run here.
   async Task RefreshChoiceAsync()
   {
     choice = (await aiService.GetChoiceAsync()).Where(p =>
-      p.Source is not AiSource.Chat && (p.Source is not AiSource.ClaudeCode || CanRunClaudeCode));
+      (p.Source is not AiSource.Chat || p.Can(AiCapability.EditCode))
+      && (p.Source is not AiSource.ClaudeCode || CanRunClaudeCode));
     isChoiceRead = true;
   }
 
-  // Only Claude Code and Copilot can be chosen here (the others are greyed).
+  // Only the providers that change code can be chosen here (the others are greyed).
   Task ChooseAsync(AiProvider provider) =>
     provider.Source switch
     {
+      AiSource.Chat when !IsBusy => OnCopy.InvokeAsync(),
       AiSource.ClaudeCode when CanRunClaudeCode && !IsBusy => OnClaudeCode.InvokeAsync(),
       AiSource.Copilot when !IsBusy => FixWithCopilotAsync(),
       _ => Task.CompletedTask,

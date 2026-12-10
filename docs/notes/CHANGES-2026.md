@@ -277,6 +277,20 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   `MenuCardPlacement`). A pen held above the screen (Apple Pencil hover) shows the hover card
   like a mouse. In edit mode the node a finger pressed keeps its "+" link handle until a touch
   elsewhere, also after its menu is closed (`initTouchHover`).
+- **Clickable chips in a node's hover card (Dec 9).** The card's "uses 18", "used by 206" and
+  "contains 2" chips look like something to click, and moving to them closed the card (Michael's
+  idea). They now are: "uses" and "used by" select the node and open its dependencies and
+  references, as the node toolbar's buttons do, and "contains" goes to the node's children, which
+  opens it (a type's "members" goes to the type). The card stays for a moment after the pointer
+  leaves its node, and for as long as the pointer is on it; the chips have an outline, a pointer
+  cursor and an underline when pointed at. The rest of the card, and a line's card, are as before.
+  The card a long press shows on the iPad has the same chips to tap (`TooltipActionService`,
+  `data-tip-action`, `initTooltips` in jsInterop.js).
+- **Clickable line and stub hover cards (Dec 9).** The same for lines (Michael's idea): a
+  line's card has "source" and "target" chips that go to that end of the line. A stub's card has
+  a "show lines" chip, which does what a click on the stub does, in place of the "Click to show
+  these lines" text, and each place it lists is a name to click that goes there. The long press
+  card on a touch screen has them too.
 - **Go to marks the node instead of selecting it (Nov 13).** Search, the dependency explorer,
   the breadcrumb, Ask and rule links, the problems, hidden nodes and path lists, notes, share links,
   the tour and VS Code following the editor used to select the node they went to, which dropped
@@ -417,6 +431,9 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   is copied for any coding agent. Claude Code's run limit went from 15 to 30 minutes for it.
   Since Nov 4 it also covers projects: a dll's description, its `[assembly: AssemblyDescription]`
   attribute (or the project file's `<Description>`), is added or rewritten like a comment.
+  Since Dec 9 there is a middle scope, the nodes and their children (`CommentsDepth.Children`: one
+  level, a pass-through namespace's children counting too), offered where it differs from
+  the other two.
 - **MCP server (Oct 27).** `Dependinator.Mcp` (the official MCP C# SDK, Streamable HTTP) gives AI
   agents read-only tools over the open diagram: `get_model`, `list_children`, `search_nodes`,
   `get_dependencies`, `find_paths`, `list_cycles`, `list_rules` and `check_rule`, which counts what
@@ -534,6 +551,12 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   its own copy of the repository they say where the paths start, that its copy may lack local
   changes, and to make the change on a branch and open a pull request. The routes the app runs
   itself (Claude Code, Copilot) get the prompts as before.
+- **Your AI chat can change code (Dec 9).** Settings › AI has "This AI can change the code" under
+  "This AI can read the code" (on by itself for a claude.ai/code link, off without reading). With
+  both on, Your AI chat counts as an AI that changes code, like Claude Code
+  (`AiProvider.CodingChat`, `Config.AiChatChangesCode`): as the default (or where no other AI can change the code) it is the button of the
+  fix actions, "Do it" and Improve comments ("Improve with your AI chat", which copies the prompt
+  for it and offers to open its page) instead of Claude Code, and it is listed in their menus.
 - **Fix with Copilot (Nov 2).** The cycle and rule reviews offer "Fix with Copilot", and Improve
   comments "Improve with Copilot", in VS Code where Copilot is offered: the prompt goes to Copilot
   Chat in agent mode (`IVsCodeModelService.OpenAgentChatAsync`, the extension runs
