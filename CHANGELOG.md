@@ -9,6 +9,8 @@ with the next official release.
 
 ## [Unreleased]
 
+## [v0.99.494598] - 2026-12-10
+
 ### New
 
 - **This AI can change the code** in **Settings › AI** makes Your AI chat count as an AI that changes code, such as a Claude Code project: as the default it is the button of the fix actions, "Do it" under an answer and **Improve comments**, which copy their prompt for it
