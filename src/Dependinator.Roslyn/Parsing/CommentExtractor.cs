@@ -4,6 +4,10 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Reads the comment written right above a declaration, which becomes the node's description:
+// the `//`, `///` or `/* */` block above a type or member, and for a namespace the comments
+// above each of its `namespace` lines. A namespace comment with a blank line below it is left
+// out, since it is likely a file header such as a license.
 static class CommentExtractor
 {
     // Returns the comment directly above the symbol's declaration at fileSpan, or

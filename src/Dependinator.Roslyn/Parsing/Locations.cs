@@ -4,6 +4,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Finds where a symbol is declared in the files the user wrote, for a node's "show source" and
+// for finding its comment. Razor components are compiled from generated C#, so their spans are
+// mapped back to the .razor file.
 static class Locations
 {
     public static FileSpan GetFirstFileSpanOrNoValue(ISymbol symbol)

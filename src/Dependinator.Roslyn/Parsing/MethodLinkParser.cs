@@ -3,6 +3,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Finds what a method or property uses: its return and parameter types and, by walking the
+// syntax of its body with the semantic model, the types, methods, fields and properties named
+// there. Links to ignored types and to the member's own type are left out.
 static class MethodLinkParser
 {
     public static IEnumerable<Link> ParseMethodLinks(

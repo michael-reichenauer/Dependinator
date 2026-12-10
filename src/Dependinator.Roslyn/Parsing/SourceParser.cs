@@ -3,11 +3,18 @@ using Dependinator.Core.Shared;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 
-// Roslyn-based parsing of solutions and projects into the code model, extracting namespaces,
-// types, and members with their links, plus source metadata such as comments/descriptions and
-// file locations used for navigation.
+// Parses C# solutions (.sln, .slnx) into the items of the model with Roslyn. SourceParser opens
+// the solution through MSBuild and compiles each project (so an installed .NET SDK is needed),
+// and the type, member and namespace parsers turn the symbols into nodes and links, with
+// comments as descriptions and file locations for "show source". Framework types and
+// source-generator output are left out (IgnoredTypes, GeneratedCode).
 namespace Dependinator.Roslyn.Parsing;
 
+// The parser for C# solutions (.sln, .slnx), the entry point that Core's ParserService calls.
+// Opens the solution with MSBuild and parses its projects in parallel into assembly,
+// namespace, type and member items. A project that fails or has compile errors becomes a
+// problem on a partial model rather than failing the whole parse. Test projects are left out
+// unless the options include them, and the demo model is loaded pre-parsed from the dll.
 [Transient]
 class SourceParser : ISourceParser
 {

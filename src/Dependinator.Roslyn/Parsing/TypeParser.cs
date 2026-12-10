@@ -3,6 +3,10 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Parses a type into its node (kind of type, comment as description, location), its
+// inheritance links to base type and interfaces, and its members through MemberParser.
+// `-> Target: text` lines in the comment become line descriptions. Ignored types and the
+// members a source generator added are skipped.
 static class TypeParser
 {
     public static IEnumerable<Item> ParseType(INamedTypeSymbol type, Compilation compilation, string moduleName)
