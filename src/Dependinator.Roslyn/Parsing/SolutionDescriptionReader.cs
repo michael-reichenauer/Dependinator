@@ -1,5 +1,8 @@
 namespace Dependinator.Roslyn.Parsing;
 
+// Reads the description of the solution node: the first paragraph of the README.md beside the
+// solution file, after headings, badges and HTML. A solution file has no comment of its own
+// to take it from.
 static class SolutionDescriptionReader
 {
     // Returns the first README.md paragraph next to the solution, or null.

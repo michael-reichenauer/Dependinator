@@ -13,6 +13,11 @@ namespace Dependinator.Roslyn.Parsing;
 // A project's compilation, with its compile errors counted.
 record CompiledProject(Compilation Compilation, int ErrorCount);
 
+// Turns a project into the Roslyn compilation that the parsers read symbols from. Creates the
+// MSBuild workspace (which needs an installed .NET SDK), runs the source generators the
+// workspace could not load (Razor, or .razor components would be missing), and counts the
+// compile errors. Also keeps one semantic model per syntax tree, since Roslyn makes a new one
+// on every request.
 static class Compiler
 {
     public static Result<MSBuildWorkspace> CreateWorkspace()
@@ -267,6 +272,8 @@ static class Compiler
         }
     }
 
+    // Gives a project's additional file (such as a .razor file) to the source generators that
+    // Compiler runs itself, which read their input as AdditionalText.
     sealed class ProjectAdditionalText(TextDocument doc) : AdditionalText
     {
         public override string Path { get; } = doc.FilePath ?? doc.Name;

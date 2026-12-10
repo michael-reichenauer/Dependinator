@@ -2,6 +2,9 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Parses a type's member (method, property, field or event) into its node, with its comment,
+// location and the signature shown in the member row, and into its links: the member's type
+// and, through MethodLinkParser, what its body uses.
 static class MemberParser
 {
     public static IEnumerable<Item> ParseTypeMember(ISymbol member, string fullTypeName, Compilation compilation)

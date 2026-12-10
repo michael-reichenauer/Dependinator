@@ -2,6 +2,10 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Builds the model's node names from Roslyn symbols: "Module.Namespace.Type.Member(parameters)".
+// "." separates the levels of a node name, so the dots of a solution or module name are
+// written "*". All names are made here because a link's source and target must be spelled
+// exactly like the nodes they refer to.
 static class Names
 {
     static readonly SymbolDisplayFormat MemberFormat = new(

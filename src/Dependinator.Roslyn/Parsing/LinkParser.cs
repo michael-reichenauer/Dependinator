@@ -2,6 +2,9 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Makes the link from a node to a symbol it uses. The target is named after the symbol's
+// declaration, so that it matches a node: a constructed generic becomes its definition, an
+// extension method call its declared form, and a generated member the type around it.
 static class LinkParser
 {
     public static Link Parse(string sourceName, ISymbol symbol, bool isInheritance = false)

@@ -2,6 +2,8 @@ using Microsoft.CodeAnalysis;
 
 namespace Dependinator.Roslyn.Parsing;
 
+// Small readings of a Roslyn symbol for a node's properties: whether it is private, and which
+// kind of type it is (class, record, struct, interface or enum), which picks its icon.
 static class SymbolUtils
 {
     public static bool GetIsPrivate(ISymbol symbol)
