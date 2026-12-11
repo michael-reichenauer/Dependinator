@@ -55,6 +55,9 @@
              PackageReference, once the parent package itself requires a patched version. -->
         <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
         <PackageVersion Include="System.Security.Cryptography.Xml" Version="11.0.1" />
+        <!-- GHSA-jhxf-6qff-p2jg (CVE-2026-128145, denial of service): Microsoft.IdentityModel.Tokens 8.25.0, via
+             System.IdentityModel.Tokens.Jwt in Api and Dependinator.E2E.Tests, asks for 10.0.2; patched in 10.0.16. -->
+        <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     </ItemGroup>
     <PropertyGroup Condition="'$(PublishAot)' == 'true'">
         <DefineConstants>$(DefineConstants);NATIVEAOT</DefineConstants>
