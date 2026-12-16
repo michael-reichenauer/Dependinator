@@ -142,7 +142,9 @@ class ModelSharing(
         SetState(SharingState.Unavailable);
     }
 
-    public void MarkCarried(IReadOnlyCollection<string> nodeNames) => carried = nodeNames;
+    // Added to the ones of a carry that is not written yet (a write that failed)
+    public void MarkCarried(IReadOnlyCollection<string> nodeNames) =>
+        carried = carried is null ? nodeNames : [.. carried, .. nodeNames];
 
     public void MarkEdited()
     {
@@ -262,20 +264,21 @@ class ModelSharing(
         }
         else if (carriedNodes is not null && syncedFiles is not null)
         {
-            // Only the carried nodes are written as the model has them. Every other node is
-            // as the files say: a node that came back in the same parse (a compile error
-            // fixed, a branch switched back to) has its lines waiting there, and the model
-            // takes them below.
-            var names = carriedNodes.ToHashSet(StringComparer.Ordinal);
+            // Only the carried nodes are written as the model has them, and only the ones the
+            // files say nothing about. Every other node is as the files say: a node that came
+            // back in the same parse (a compile error fixed, a branch switched back to) has
+            // its lines waiting there, and the model takes them below. No line about missing
+            // code is dropped: this is a guess, not the user's edit.
+            var said = LayoutFile.NodesIn(theirs.Layout);
+            var names = carriedNodes.Where(n => !said.Contains(n)).ToHashSet(StringComparer.Ordinal);
             var own = model.Nodes.Where(n => names.Contains(n.Name)).ToDictionary(n => n.Name);
             var applied = theirs.ApplyTo(model);
             applied = applied with { Nodes = [.. applied.Nodes.Select(n => own.GetValueOrDefault(n.Name, n))] };
-            files = ModelFiles.Of(applied, syncedFiles, keepMissing: !canDropMissing);
+            files = ModelFiles.Of(applied, syncedFiles, keepMissing: true);
+            carried = carriedNodes; // Stays for the next sync when the write fails or throws
             if (files != theirs && await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
-            {
-                carried = carriedNodes; // The next sync tries again
                 return e;
-            }
+            carried = null;
             modelFiles = ModelFiles.Of(model, files);
         }
         else

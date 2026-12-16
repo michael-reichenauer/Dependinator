@@ -213,6 +213,21 @@ static class LayoutFile
         return [.. missing];
     }
 
+    // The nodes the text says something of their own about: a line of theirs, an arrangement
+    // in them, a place in their container.
+    public static IReadOnlySet<string> NodesIn(string? text)
+    {
+        HashSet<string> nodes = new(StringComparer.Ordinal);
+        foreach (var (subject, json) in LineFile.Read(text, SubjectOf).Lines)
+        {
+            if (subject.Order is InOrder or NodeOrder)
+                nodes.Add(subject.Key);
+            if (subject.Order == InOrder && json["nodes"] is JsonObject places)
+                nodes.UnionWith(places.Select(p => p.Key));
+        }
+        return nodes;
+    }
+
     // The text without what it says about nodes the model does not have (MissingIn). With
     // only: just the ones named there, the ones the user was shown. Nodes that went missing
     // since (a parse with errors, another branch) keep their lines.

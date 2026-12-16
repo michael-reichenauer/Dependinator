@@ -236,6 +236,41 @@ public class ModelSharingTests
         Assert.Equal("The screens", reloads[0].Nodes.Single(n => n.Name == "App.UI").Alias);
     }
 
+    // The files already say what the new node looks like (lines kept from the branch where
+    // it has that name): they win over the guess
+    [Fact]
+    public async Task SyncAsync_ShouldKeepWhatTheFilesSayAboutACarriedNode()
+    {
+        model = WithAlias(model, "App.UI", "From the files");
+        await SyncAsync();
+        await ShareAsync();
+
+        model = WithAlias(model, "App.UI", "A guess");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"From the files\"", repoFiles!.Value.Layout);
+        Assert.Equal("From the files", model.Nodes.Single(n => n.Name == "App.UI").Alias);
+    }
+
+    // A carry is a guess, not the user's edit: no line about missing code is dropped for it,
+    // also after a parse without errors
+    [Fact]
+    public async Task SyncAsync_ShouldKeepTheLinesOfMissingCode_WhenWritingWhatACleanRefreshCarriedOver()
+    {
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Gone\",\"alias\":\"Old\"}\n");
+        await SyncAsync(parsedClean: true);
+        await SyncAsync(parsedClean: true);
+
+        model = WithAlias(model, "App.Shared", "Common");
+        sharing.MarkCarried(["App.Shared"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"Common\"", repoFiles!.Value.Layout);
+        Assert.Contains("App.Gone", repoFiles.Value.Layout);
+    }
+
     // The parse that carried had errors: code that did not compile is missing from the
     // model, and its lines stay although the parse before was clean
     [Fact]

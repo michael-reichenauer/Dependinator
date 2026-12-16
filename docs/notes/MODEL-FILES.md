@@ -282,10 +282,18 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   (`LayoutFile.MissingIn`, the nodes the layout file names and the model does not have) with
   "Remove These Lines" (`LayoutFile.WithoutMissing`, `ModelSharing.RemoveMissingCodeAsync`:
   a change of the file's text alone, the next sync finds model and file in line). The
-  dialog says when the last parse had errors, reads the list again when the model or the
-  files change, and the button removes the lines of the listed nodes only (the names are
+  dialog says when the last parse had errors. The list is of when the dialog opened
+  (reading it takes the files and the whole model, too much for every UI change), and the
+  button removes the lines of the listed nodes only (the names are
   passed along): what went missing since, by a parse with errors or a branch switch, stays. The rules file is not touched: rules about
   missing nodes are shown and removed in the Rules panel.
+- More from the reviews (Dec 16): a carried node the files already say something about is
+  written as the files say (lines kept from the branch where it has that name win over the
+  guess); a carry write never drops lines about missing code, whatever the parse was (a
+  guess is not the user's edit); the names stay marked until the write succeeded, and a
+  second carry adds to them. What the user set on a new node while the parse was drawn is
+  not replaced. A container with a note, zone or drawn node in it is not followed: the
+  refresh keeps it for the drawn node, so it is not gone (left open).
 - Review finding not acted on: "Remove These Lines" drops a container's line when all its
   places are of missing nodes. That only resets an arrangement if the model's children had
   places the file did not, and then model and file were not in line before either.

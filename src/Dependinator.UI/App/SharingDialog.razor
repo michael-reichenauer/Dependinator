@@ -186,23 +186,10 @@
     }
   }
 
-  // The list follows the model and the files (a parse that ended, a pull). The button
-  // removes the lines of the listed nodes only, whatever went missing since.
-  void OnChanged() =>
-    _ = InvokeAsync(async () =>
-    {
-      StateHasChanged();
-      if (isBusy)
-        return;
-      try
-      {
-        missing = await modelService.GetSharedMissingCodeAsync();
-        StateHasChanged();
-      }
-      catch (ObjectDisposedException)
-      { // Closed while asking
-      }
-    });
+  // The list is of when the dialog opened (reading it takes the files and the whole model,
+  // too much for every change). The button removes the lines of the listed nodes only,
+  // whatever went missing since.
+  void OnChanged() => _ = InvokeAsync(StateHasChanged);
 
   async Task ShareAsync()
   {

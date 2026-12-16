@@ -15,7 +15,8 @@ namespace Dependinator.UI.Modeling;
 // What is carried over: the alias, the colors, the icon, hidden or dimmed, and a container's
 // own arrangement. A node's place is carried when the user arranged its container, and that
 // is the same or the match of the old one; elsewhere the layout places it. Lines (bends,
-// labels) are not carried.
+// labels) are not carried. A container with a note, a zone or a drawn node in it is not
+// followed: the refresh keeps it for what the user drew, so it is not gone.
 static class RenameGuess
 {
     // Returns the names of the nodes that got the user's part of a node that is about to be
@@ -89,6 +90,9 @@ static class RenameGuess
             }
         }
 
+        // What the user set on a new node while the parse was drawn stays: a container
+        // arranged by then keeps its arrangement and the places in it
+        var arrangedByNow = matches.Values.Where(n => n.IsChildrenLayoutCustomized).ToHashSet();
         List<string> carried = [];
         HashSet<Node> placed = [];
         foreach (var (oldNode, newNode) in matches)
@@ -100,6 +104,7 @@ static class RenameGuess
                 oldNode.Parent.IsChildrenLayoutCustomized
                 && !oldNode.IsPassThrough
                 && oldNode.Boundary != Rect.None
+                && !arrangedByNow.Contains(newNode.Parent)
                 && (oldNode.Parent == newNode.Parent || matches.GetValueOrDefault(oldNode.Parent) == newNode.Parent);
             if (isPlaceCarried)
             {
@@ -113,7 +118,7 @@ static class RenameGuess
         // A container that got its arrangement back places only children without a place
         // (NodeLayout), so the ones that got no place back must not keep the place the layout
         // gave them while the parse was drawn: it can be under a child that got its place back.
-        foreach (var container in matches.Values.Where(n => n.IsChildrenLayoutCustomized))
+        foreach (var container in matches.Values.Where(n => n.IsChildrenLayoutCustomized && !arrangedByNow.Contains(n)))
         {
             foreach (var child in container.Children.Where(c => !placed.Contains(c) && !c.IsManual))
             {
@@ -162,27 +167,31 @@ static class RenameGuess
     static bool Carry(Node from, Node to)
     {
         bool isCarried = false;
-        if (from.Alias is not null)
+        if (from.Alias is not null && to.Alias is null)
         {
             to.SetAlias(from.Alias);
             isCarried = true;
         }
-        if (from.CustomColor is not null)
+        if (from.CustomColor is not null && to.CustomColor is null)
         {
             to.CustomColor = from.CustomColor;
             isCarried = true;
         }
-        if (from.CustomIconName is not null || from.CustomIconColor is not null)
+        if (
+            (from.CustomIconName is not null || from.CustomIconColor is not null)
+            && to.CustomIconName is null
+            && to.CustomIconColor is null
+        )
         {
             (to.CustomIconName, to.CustomIconColor) = (from.CustomIconName, from.CustomIconColor);
             isCarried = true;
         }
-        if (from.UserVisibility != NodeVisibility.Visible)
+        if (from.UserVisibility != NodeVisibility.Visible && to.UserVisibility == NodeVisibility.Visible)
         {
             to.SetUserVisibility(from.UserVisibility);
             isCarried = true;
         }
-        if (from.IsChildrenLayoutCustomized)
+        if (from.IsChildrenLayoutCustomized && !to.IsChildrenLayoutCustomized)
         {
             to.IsChildrenLayoutCustomized = true;
             (to.ContainerZoom, to.ContainerOffset) = (from.ContainerZoom, from.ContainerOffset);

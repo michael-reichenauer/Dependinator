@@ -214,6 +214,31 @@ public class RenameGuessTests
         Assert.Equal(Rect.None, NodeOf(model, "App.Kernel.Extensions").Boundary);
     }
 
+    // What the user set on the new node while the parse was drawn is not replaced
+    [Fact]
+    public void CarryOver_ShouldKeepWhatTheUserSetOnTheNewNode()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"));
+        NodeOf(model, "App.Core").IsChildrenLayoutCustomized = true;
+        NodeOf(model, "App.Core").ContainerZoom = 0.5;
+        NodeOf(model, "App.Core.Parser").Boundary = new Rect(40, 50, 100, 60);
+        NodeOf(model, "App.Core.Parser").SetAlias("Old");
+
+        beforeCarry = () =>
+        {
+            NodeOf(model, "App.Kernel").IsChildrenLayoutCustomized = true;
+            NodeOf(model, "App.Kernel").ContainerZoom = 0.25;
+            NodeOf(model, "App.Kernel.Parser").Boundary = new Rect(1, 2, 100, 60);
+            NodeOf(model, "App.Kernel.Parser").SetAlias("New");
+        };
+        Parse(model, Namespace("App"), Namespace("App.Kernel"), Type("App.Kernel.Parser"));
+
+        Assert.Equal(0.25, NodeOf(model, "App.Kernel").ContainerZoom);
+        Assert.Equal(new Rect(1, 2, 100, 60), NodeOf(model, "App.Kernel.Parser").Boundary);
+        Assert.Equal("New", NodeOf(model, "App.Kernel.Parser").Alias);
+    }
+
     // A place is one in a container: moved to another container, the node is placed anew
     [Fact]
     public void CarryOver_ShouldNotKeepThePlace_OfANodeMovedToAnotherContainer()
