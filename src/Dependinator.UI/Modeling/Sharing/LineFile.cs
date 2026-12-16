@@ -142,7 +142,7 @@ static class JsonLineExtensions
     // The texts of an array; null when it is no array of only texts.
     public static IReadOnlyList<string>? Texts(this JsonObject json, string name) =>
         json[name] is JsonArray array && array.Select(AsText).ToList() is var texts && !texts.Contains(null)
-            ? texts!
+            ? [.. texts.OfType<string>()]
             : null;
 
     // The numbers of an array; null when it is no array of only numbers.
