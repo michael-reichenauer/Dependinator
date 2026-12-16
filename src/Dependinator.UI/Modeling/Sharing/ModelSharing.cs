@@ -65,10 +65,10 @@ interface IModelSharing
     void MarkEdited();
 
     // A refresh carried what the user set on nodes that are gone over to the new nodes they
-    // were moved or renamed to (RenameGuess): written to the files like an edit, unless the
-    // files changed too by then. A pull or a branch switch brings code and files together,
-    // and what the files say about the new nodes is then the team's.
-    void MarkCarried();
+    // were moved or renamed to (RenameGuess), the ones named: those nodes are written to the
+    // files, unless the files changed too by then. A pull or a branch switch brings code and
+    // files together, and what the files say about the new nodes is then the team's.
+    void MarkCarried(IReadOnlyCollection<string> nodeNames);
 
     // Whether an edit waits to be written to the files of a shared model
     bool IsWritePending { get; }
@@ -122,7 +122,7 @@ class ModelSharing(
     ModelFiles? syncedModelFiles;
     string syncedPath = "";
     bool isEdited;
-    bool isCarried;
+    IReadOnlyCollection<string>? carried;
 
     // The model is all of a parse without errors, made after the files last changed outside
     // the app: only then is code that the model does not have really gone, and what the files
@@ -138,11 +138,11 @@ class ModelSharing(
     public void Clear()
     {
         (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, "", false, false);
-        isCarried = false;
+        carried = null;
         SetState(SharingState.Unavailable);
     }
 
-    public void MarkCarried() => isCarried = true;
+    public void MarkCarried(IReadOnlyCollection<string> nodeNames) => carried = nodeNames;
 
     public void MarkEdited()
     {
@@ -192,7 +192,7 @@ class ModelSharing(
         if (syncedPath != path)
         {
             (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, path, false, false);
-            isCarried = false;
+            carried = null;
         }
 
         if (!found.IsInRepo)
@@ -204,7 +204,7 @@ class ModelSharing(
         {
             // Nothing to keep in line. Files that come later (a pull, a branch) are new to the model
             (syncedFiles, syncedModelFiles, isEdited, canDropMissing) = (null, null, false, false);
-            isCarried = false;
+            carried = null;
             var status = choice == SharingChoice.Personal ? SharingStatus.Personal : SharingStatus.NotShared;
             // Looked at once per model: an edit says so from then on (MarkEdited)
             var hasOwnContent =
@@ -228,11 +228,10 @@ class ModelSharing(
         if (isChangedOutside || parsedClean == false)
             canDropMissing = false;
 
-        // What a refresh carried over to moved or renamed nodes is written like an edit. Not
-        // when the files changed as well: they came with the code, and say what the new nodes
-        // are to look like.
-        wasEdited |= isCarried && !isChangedOutside;
-        isCarried = false;
+        // What a refresh carried over to moved or renamed nodes is written. Not when the files
+        // changed as well: they came with the code, and say what the new nodes are to look like.
+        var carriedNodes = isChangedOutside ? null : carried;
+        carried = null;
 
         if (choice != SharingChoice.Shared)
         {
@@ -260,6 +259,24 @@ class ModelSharing(
                 isEdited = true; // The next sync tries again
                 return e;
             }
+        }
+        else if (carriedNodes is not null && syncedFiles is not null)
+        {
+            // Only the carried nodes are written as the model has them. Every other node is
+            // as the files say: a node that came back in the same parse (a compile error
+            // fixed, a branch switched back to) has its lines waiting there, and the model
+            // takes them below.
+            var names = carriedNodes.ToHashSet(StringComparer.Ordinal);
+            var own = model.Nodes.Where(n => names.Contains(n.Name)).ToDictionary(n => n.Name);
+            var applied = theirs.ApplyTo(model);
+            applied = applied with { Nodes = [.. applied.Nodes.Select(n => own.GetValueOrDefault(n.Name, n))] };
+            files = ModelFiles.Of(applied, syncedFiles, keepMissing: !canDropMissing);
+            if (files != theirs && await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
+            {
+                carried = carriedNodes; // The next sync tries again
+                return e;
+            }
+            modelFiles = ModelFiles.Of(model, files);
         }
         else
         {

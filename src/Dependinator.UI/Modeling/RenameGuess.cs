@@ -1,3 +1,4 @@
+using Dependinator.Core.Shared;
 using Dependinator.UI.Modeling.Models;
 using Dependinator.UI.Shared.Types;
 
@@ -12,20 +13,27 @@ namespace Dependinator.UI.Modeling;
 // own name changed is taken as the old one when all of its children that were matched came
 // from that one ("App.Core" renamed to "App.Kernel").
 // What is carried over: the alias, the colors, the icon, hidden or dimmed, and a container's
-// own arrangement. A node's place is carried when its container is the same or the match of
-// the old one. Lines (bends, labels) are not carried.
+// own arrangement. A node's place is carried when the user arranged its container, and that
+// is the same or the match of the old one; elsewhere the layout places it. Lines (bends,
+// labels) are not carried.
 static class RenameGuess
 {
-    // Returns how many nodes got the user's part of a node that is about to be removed.
-    public static int CarryOver(IModel model)
+    // Returns the names of the nodes that got the user's part of a node that is about to be
+    // removed.
+    public static IReadOnlyList<string> CarryOver(IModel model)
     {
         var stamp = model.UpdateStamp;
         var gone = Gone(model);
         if (gone.Count == 0)
-            return 0;
+            return [];
         var added = model.Nodes.Values.Where(n => !n.IsManual && !n.IsRoot && n.AddedStamp == stamp).ToList();
         if (added.Count == 0)
-            return 0;
+            return [];
+        var sourceRoots = ModelPaths.IsWorkspace(model.Path)
+            ? model.WorkspaceSources.Select(s => s.RootName).OfType<string>().ToHashSet(StringComparer.Ordinal)
+            : [];
+        (string, Dependinator.Core.Parsing.NodeType, Node) Key(Node node) =>
+            (node.ShortName, node.Type, Source(node, sourceRoots));
 
         // Same short name and type in the same source, one of each
         Dictionary<Node, Node> matches = [];
@@ -72,7 +80,7 @@ static class RenameGuess
                     continue;
                 if (newParent.AddedStamp != stamp || newParent.Type != oldParent.Type || newParent.IsRoot)
                     continue;
-                if (origins[newParent].Count != 1 || Source(newParent) != Source(oldParent))
+                if (origins[newParent].Count != 1 || Source(newParent, sourceRoots) != Source(oldParent, sourceRoots))
                     continue;
                 matches[oldParent] = newParent;
                 claimed.Add(newParent);
@@ -81,13 +89,25 @@ static class RenameGuess
             }
         }
 
-        int count = 0;
+        List<string> carried = [];
+        HashSet<Node> placed = [];
         foreach (var (oldNode, newNode) in matches)
         {
-            bool isSameContainer =
-                oldNode.Parent == newNode.Parent || matches.GetValueOrDefault(oldNode.Parent) == newNode.Parent;
-            if (Carry(oldNode, newNode, isSameContainer))
-                count++;
+            // A place is the user's only in a container the user arranged, and it is one in
+            // that container. A node that was shown as all of its container (pass-through)
+            // has no place of its own.
+            bool isPlaceCarried =
+                oldNode.Parent.IsChildrenLayoutCustomized
+                && !oldNode.IsPassThrough
+                && oldNode.Boundary != Rect.None
+                && (oldNode.Parent == newNode.Parent || matches.GetValueOrDefault(oldNode.Parent) == newNode.Parent);
+            if (isPlaceCarried)
+            {
+                newNode.Boundary = oldNode.Boundary;
+                placed.Add(newNode);
+            }
+            if (Carry(oldNode, newNode) || isPlaceCarried)
+                carried.Add(newNode.Name);
         }
 
         // A container that got its arrangement back places only children without a place
@@ -95,13 +115,13 @@ static class RenameGuess
         // gave them while the parse was drawn: it can be under a child that got its place back.
         foreach (var container in matches.Values.Where(n => n.IsChildrenLayoutCustomized))
         {
-            foreach (var child in container.Children.Where(c => !claimed.Contains(c) && !c.IsManual))
+            foreach (var child in container.Children.Where(c => !placed.Contains(c) && !c.IsManual))
             {
                 child.Boundary = Rect.None;
                 container.IsChildrenLayoutRequired = true;
             }
         }
-        return count;
+        return carried;
     }
 
     // The nodes the refresh is about to remove, as StructureService.ClearNotUpdated decides:
@@ -128,20 +148,18 @@ static class RenameGuess
         return model.Nodes.Values.Where(IsGone).ToList();
     }
 
-    // The node at the top that a node is in: its source in a workspace model. A node is only
-    // taken as one of the same source, since two sources often have files of the same name
-    // ("index.ts"), and one can be taken out as another is put in.
-    static Node Source(Node node)
+    // The source a node is in: the root of a workspace model's source (which can be shown
+    // inside another source), else the node at the top. A node is only taken as one of the
+    // same source, since two sources often have files of the same name ("index.ts"), and one
+    // can be taken out as another is put in.
+    static Node Source(Node node, HashSet<string> sourceRoots)
     {
-        while (!node.IsRoot && !node.Parent.IsRoot)
+        while (!node.IsRoot && !node.Parent.IsRoot && !sourceRoots.Contains(node.Name))
             node = node.Parent;
         return node;
     }
 
-    static (string, Dependinator.Core.Parsing.NodeType, Node) Key(Node node) =>
-        (node.ShortName, node.Type, Source(node));
-
-    static bool Carry(Node from, Node to, bool isSameContainer)
+    static bool Carry(Node from, Node to)
     {
         bool isCarried = false;
         if (from.Alias is not null)
@@ -169,12 +187,6 @@ static class RenameGuess
             to.IsChildrenLayoutCustomized = true;
             (to.ContainerZoom, to.ContainerOffset) = (from.ContainerZoom, from.ContainerOffset);
             isCarried = true;
-        }
-        if (isSameContainer && from.Boundary != Rect.None)
-        {
-            to.Boundary = from.Boundary;
-            // Only a place someone chose is the user's: the rest the layout makes again
-            isCarried |= from.Parent.IsChildrenLayoutCustomized;
         }
         return isCarried;
     }

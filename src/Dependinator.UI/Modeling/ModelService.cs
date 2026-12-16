@@ -607,9 +607,9 @@ class ModelService : IModelService, IDisposable
             // Code that was moved or renamed keeps what the user set on it. For a shared
             // diagram that is a change of its files, written like an edit unless the files
             // changed with the code (ModelSharing.MarkCarried).
-            if (RenameGuess.CarryOver(model) > 0)
+            if (RenameGuess.CarryOver(model) is { Count: > 0 } carried)
             {
-                sharing.MarkCarried();
+                sharing.MarkCarried(carried);
                 // A carried hidden or dimmed state: the parse set the lines' visibility before
                 LineVisibility.Update(model);
                 model.BumpVisibilityVersion();

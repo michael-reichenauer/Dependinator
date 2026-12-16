@@ -208,12 +208,32 @@ public class ModelSharingTests
         await ShareAsync();
 
         model = WithAlias(model, "App.UI", "The screens");
-        sharing.MarkCarried();
+        sharing.MarkCarried(["App.UI"]);
         await SyncAsync(parsedClean: true);
 
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
         Assert.Equal(1, writeCount);
         Assert.Empty(reloads);
+    }
+
+    // A node that came back in the parse that carried (a compile error fixed, a branch
+    // switched back to) has its lines waiting in the files: they are not written over
+    [Fact]
+    public async Task SyncAsync_ShouldKeepTheLinesOfNodesThatCameBack_WhenWritingWhatARefreshCarriedOver()
+    {
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Back\",\"alias\":\"Kept\"}\n");
+        await SyncAsync(parsedClean: true);
+
+        model = model with { Nodes = [.. model.Nodes, Node("App.Back", "App", new Rect(540, 60, 100, 100))] };
+        model = WithAlias(model, "App.UI", "The screens");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Contains("{\"node\":\"App.Back\",\"alias\":\"Kept\"}", repoFiles.Value.Layout);
+        Assert.Equal("Kept", Assert.Single(reloads).Nodes.Single(n => n.Name == "App.Back").Alias);
+        Assert.Equal("The screens", reloads[0].Nodes.Single(n => n.Name == "App.UI").Alias);
     }
 
     // The parse that carried had errors: code that did not compile is missing from the
@@ -227,7 +247,7 @@ public class ModelSharingTests
         await SyncAsync(parsedClean: true);
 
         model = WithAlias(model, "App.UI", "The screens");
-        sharing.MarkCarried();
+        sharing.MarkCarried(["App.UI"]);
         await SyncAsync(parsedClean: false);
 
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
@@ -243,7 +263,7 @@ public class ModelSharingTests
 
         Pull(m => WithAlias(m, "App.UI", "The team's name"));
         model = WithAlias(model, "App.UI", "A guess");
-        sharing.MarkCarried();
+        sharing.MarkCarried(["App.UI"]);
         await SyncAsync(parsedClean: true);
 
         Assert.Equal(0, writeCount);

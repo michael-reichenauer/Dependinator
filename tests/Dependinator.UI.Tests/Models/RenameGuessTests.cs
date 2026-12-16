@@ -13,7 +13,9 @@ public class RenameGuessTests
     DateTime stamp = new(2024, 1, 1);
 
     // A parse: the nodes it gives, then what a refresh does with the ones it did not give
-    int Parse(IModel model, params (string Name, ParsedType Type)[] nodes)
+    int Parse(IModel model, params (string Name, ParsedType Type)[] nodes) => ParseNames(model, nodes).Count;
+
+    IReadOnlyList<string> ParseNames(IModel model, params (string Name, ParsedType Type)[] nodes)
     {
         stamp = stamp.AddDays(1);
         model.UpdateStamp = stamp;
@@ -21,7 +23,7 @@ public class RenameGuessTests
             structure.AddOrUpdateNode(model, new ParsedNode(name, new() { Type = type, Parent = ParentOf(name) }));
         beforeCarry?.Invoke();
         beforeCarry = null;
-        int carried = RenameGuess.CarryOver(model);
+        var carried = RenameGuess.CarryOver(model);
         structure.ClearNotUpdated(model);
         return carried;
     }
@@ -72,6 +74,7 @@ public class RenameGuessTests
         using var model = new ModelMgr(new StateMgr()).UseModel();
         Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"), Type("App.Core.Model"));
         var core = NodeOf(model, "App.Core");
+        NodeOf(model, "App").IsChildrenLayoutCustomized = true;
         core.IsChildrenLayoutCustomized = true;
         core.ContainerZoom = 0.5;
         core.Boundary = new Rect(10, 20, 300, 200);
@@ -126,6 +129,49 @@ public class RenameGuessTests
         Assert.Equal(0, carried);
         Assert.Null(NodeOf(model, "B").Alias);
         Assert.Equal(NodeVisibility.Visible, NodeOf(model, "B.Index").UserVisibility);
+    }
+
+    // A source shown inside another source of a workspace model is still a source of its own
+    [Fact]
+    public void CarryOver_ShouldNotGuess_AcrossSourcesShownInsideAnother()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        model.Path = "/repo/.workspace";
+        model.WorkspaceSources =
+        [
+            new("/repo/App.sln", true, "App"),
+            new("/repo/web", true, "App.Web"),
+            new("/repo/admin", true, "App.Admin"),
+        ];
+        Parse(model, Namespace("App"), Namespace("App.Web"), Type("App.Web.Routes"));
+        NodeOf(model, "App.Web.Routes").SetUserVisibility(NodeVisibility.Hidden);
+
+        int carried = Parse(model, Namespace("App"), Namespace("App.Admin"), Type("App.Admin.Routes"));
+
+        Assert.Equal(0, carried);
+        Assert.Equal(NodeVisibility.Visible, NodeOf(model, "App.Admin.Routes").UserVisibility);
+    }
+
+    // Places in a container nobody arranged are the layout's: it places all of them again
+    [Fact]
+    public void CarryOver_ShouldNotKeepPlaces_InAContainerTheUserDidNotArrange()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"), Type("App.Core.Model"));
+        NodeOf(model, "App.Core.Parser").Boundary = new Rect(40, 50, 100, 60);
+        NodeOf(model, "App.Core.Model").SetAlias("The model");
+
+        var carried = ParseNames(
+            model,
+            Namespace("App"),
+            Namespace("App.Kernel"),
+            Type("App.Kernel.Parser"),
+            Type("App.Kernel.Model")
+        );
+
+        Assert.Equal(["App.Kernel.Model"], carried);
+        Assert.Equal(Rect.None, NodeOf(model, "App.Kernel.Parser").Boundary);
+        Assert.False(NodeOf(model, "App.Kernel").IsChildrenLayoutCustomized);
     }
 
     // A child that got no place back must not keep the one the layout gave it while the

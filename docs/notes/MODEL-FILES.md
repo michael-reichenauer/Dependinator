@@ -246,8 +246,9 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   not give when the two have the same short name and type and no other node of either group
   has; a container whose own name changed is taken as the old one when all its matched
   children came from there. Carried over: alias, colors, icon, hidden or dimmed, a
-  container's arrangement, and a node's place when its container is the same or the old
-  one's match. Not carried: bends and labels of lines, rules (a rule about a renamed node
+  container's arrangement, and a node's place when the user arranged its container and that
+  is the same or the old one's match (elsewhere the layout owns the places, and a
+  pass-through node has none of its own). Not carried: bends and labels of lines, rules (a rule about a renamed node
   shows as unresolved).
 - **Which nodes go is `ClearNotUpdated`'s question, not the stamp's** (review, Dec 16): a
   container the parser never names itself (an external namespace, made by
@@ -255,7 +256,8 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   it. `RenameGuess.Gone` asks as the removal does (old stamp, no link of this parse, all
   children gone); taken by the stamp alone, a hidden `Microsoft.Extensions.Logging` hid a
   new `Serilog.Extensions.Logging`.
-- **Only within one source** (the node at the top): two sources of a workspace model often
+- **Only within one source** (a workspace source's root, which can be shown inside another
+  source, else the node at the top): two sources of a workspace model often
   have files of the same name, and one can be taken out as another is put in. Still a
   guess by name: on a branch switch of a model that is not shared, unrelated code with the
   one same name can get a node's look. A project moved to another solution is not followed.
@@ -263,9 +265,12 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   parse did both before the carry). The children of a carried arrangement that got no
   place back lose the place the layout gave them while the parse was drawn, so the
   container places them anew instead of leaving them under another child.
-- **For a shared diagram the carried part is written like an edit** (`ModelSharing.MarkCarried`):
-  without that the next sync took the files, which say nothing of the new names, and the
-  carried part was gone again. Not when the files changed since the last sync: a pull or a
+- **For a shared diagram the carried nodes are written to the files**
+  (`ModelSharing.MarkCarried` with their names): without that the next sync took the files,
+  which say nothing of the new names, and the carried part was gone again. Only those nodes
+  are written as the model has them, every other node as the files say: written like an
+  edit (the whole model), the lines kept for nodes that came back in the same parse (a
+  compile error fixed, a branch switched back to) were written over with nothing. Not when the files changed since the last sync: a pull or a
   branch switch brings moved code and its files together, and what the files say about the
   new nodes is the team's. So the first teammate who opens Dependinator after a rename gets
   a changed layout file to commit. A carry after a parse with errors is written with the
@@ -281,5 +286,8 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   files change, and the button removes the lines of the listed nodes only (the names are
   passed along): what went missing since, by a parse with errors or a branch switch, stays. The rules file is not touched: rules about
   missing nodes are shown and removed in the Rules panel.
+- Review finding not acted on: "Remove These Lines" drops a container's line when all its
+  places are of missing nodes. That only resets an arrangement if the model's children had
+  places the file did not, and then model and file were not in line before either.
 - Not tried in VS Code from a cloud session.
 
