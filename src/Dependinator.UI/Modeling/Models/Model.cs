@@ -332,6 +332,7 @@ class Model : IModel
                         LabelPosition = l.HasLabel && l.IsLabelMoved ? l.LabelPosition : null,
                         Source = l.HasLabel ? l.Source.Name : null,
                         Target = l.HasLabel ? l.Target.Name : null,
+                        Ends = new(l.Source.Name, l.Target.Name, l.IsInheritance),
                     }),
                 // A pending label is kept while both its nodes exist (the line may come back);
                 // one whose node is gone is dropped here.
@@ -426,7 +427,7 @@ class Model : IModel
     // A rule of another kind than "must not use" (ModelDto.KindRules); null for a kind this version
     // does not know (skipped, like an older version skips them all). Layers without their list are
     // the top and bottom layer.
-    static ArchitectureRule? ToRule(RuleDto r)
+    internal static ArchitectureRule? ToRule(RuleDto r)
     {
         var kind = (RuleKind)r.Kind;
         if (kind == RuleKind.MustNotUse || !Enum.IsDefined(kind))
@@ -441,7 +442,7 @@ class Model : IModel
         return new ArchitectureRule(r.From, r.To, r.Reason ?? "", kind);
     }
 
-    static AllowedViolation? ToAllowed(AllowedViolationDto a)
+    internal static AllowedViolation? ToAllowed(AllowedViolationDto a)
     {
         var kind = (RuleKind)a.RuleKind;
         if (kind == RuleKind.MustNotUse || !Enum.IsDefined(kind))
@@ -463,7 +464,7 @@ class Model : IModel
                 Properties = dto.Properties with { ProjectFolder = null },
             };
 
-    static RuleDto ToDto(ArchitectureRule r) =>
+    internal static RuleDto ToDto(ArchitectureRule r) =>
         new()
         {
             From = r.FromName,
@@ -473,7 +474,7 @@ class Model : IModel
             Layers = r.Kind == RuleKind.Layers ? r.NodeNames : null,
         };
 
-    static AllowedViolationDto ToDto(AllowedViolation a) =>
+    internal static AllowedViolationDto ToDto(AllowedViolation a) =>
         new()
         {
             From = a.FromName,

@@ -189,6 +189,13 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   root, starting on Automatic). Moving nodes inside a source by hand was ruled out: the parser
   owns that tree.
   Then the Go parser (the TypeScript helper approach, `go/packages`).
+- **Sharing a diagram through the repo, next** (`docs/notes/MODEL-FILES.md`, design doc
+  https://claude.ai/artifact/Xz9ESSxw857qJ5jq4UY4xA, Michael's decisions Dec 15 and 16): phase 1
+  (Dec 16) is the user's part of a model as two texts (`Modeling/Sharing/`: `ModelFiles`,
+  `RulesFile`, `LayoutFile`), not used by the app yet. Phase 2: the files in `.dependinator/`
+  ("Share this diagram in the repo", file watcher, personal mode). Phase 3: cloud sync in three
+  parts, later edit wins. Decided: one line per arranged container, hidden nodes shared, rules
+  in a file of their own, no backward compatibility.
 - **AI bulk review** of all or selected open cycles, each answer still signed off by the user.
   Settle first: a cost and time estimate (cents and up to a minute per cycle, ~2 at a time), the
   sign-off UX (verdict badges, a "Next" button), the paste route, cancellation.
