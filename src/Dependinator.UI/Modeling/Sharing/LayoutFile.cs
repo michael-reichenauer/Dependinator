@@ -607,13 +607,14 @@ static class LayoutFile
         }
 
         // A line whose ends no link gives any more (the code changed since it was bent) is
-        // never found: the search of every pair stops at a number of them, or each text made
-        // of a large read model took seconds.
-        const int MaxPairs = 300_000;
+        // never found: the search of every pair (the second pass only) stops at a number of
+        // them, or each text made of a large read model took seconds.
+        const int MaxEveryPairs = 300_000;
+        int everyPairs = 0;
         HashSet<(string, string)> tried = [];
         void Try(string source, string target)
         {
-            if (unknown.Count == 0 || tried.Count >= MaxPairs || !tried.Add((source, target)))
+            if (unknown.Count == 0 || !tried.Add((source, target)))
                 return;
             var (id, inheritId) = (LineId.From(source, target).Value, LineId.FromInheritance(source, target).Value);
             if (unknown.Remove(id))
@@ -628,7 +629,7 @@ static class LayoutFile
         {
             foreach (var link in model.Links)
             {
-                if (unknown.Count == 0 || tried.Count >= MaxPairs)
+                if (unknown.Count == 0 || everyPairs >= MaxEveryPairs)
                     return;
                 var (source, target) = (Path(link.SourceName), Path(link.TargetName));
                 int common = 0;
@@ -638,7 +639,10 @@ static class LayoutFile
                 {
                     for (int i = common; i < source.Count; i++)
                     for (int j = common; j < target.Count; j++)
+                    {
+                        everyPairs++;
                         Try(source[i], target[j]);
+                    }
                     continue;
                 }
                 if (common < source.Count && common < target.Count)

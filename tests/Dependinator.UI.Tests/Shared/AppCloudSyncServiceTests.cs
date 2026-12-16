@@ -375,6 +375,29 @@ public class AppCloudSyncServiceTests
         Assert.DoesNotContain("The API", cloud.UserPart.Layout);
     }
 
+    // Two devices sync a model the cloud does not have at the same moment: the later one
+    // meets the other's part when it sends its own, and what only it has is added
+    [Fact]
+    public async Task Sync_ShouldKeepBothDevicesParts_WhenBothSyncForTheFirstTimeAtOnce()
+    {
+        FakeCloud cloud = new();
+        Device first = new(cloud, isParsedHere: true);
+        Device second = new(cloud, isParsedHere: true);
+        first.SetAlias(Core, "The core");
+        second.SetAlias(Api, "The API");
+        cloud.OnUserPartPull = () =>
+        {
+            cloud.OnUserPartPull = null;
+            AssertOk(second.Sut.SyncNowAsync().GetAwaiter().GetResult());
+        };
+
+        AssertOk(await first.Sut.SyncNowAsync());
+        AssertOk(await second.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (first.AliasOf(Core), first.AliasOf(Api)));
+        Assert.Equal(("The core", "The API"), (second.AliasOf(Core), second.AliasOf(Api)));
+    }
+
     // Nothing of a model is left in the cloud when its first snapshot cannot be sent: a part
     // without a snapshot is in no list, and nobody could delete it
     [Fact]

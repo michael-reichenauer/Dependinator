@@ -476,11 +476,22 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
 
             // The snapshot is the whole model, the user's part as it is now included. Should
             // the part not get stored below, the next sync reads it from this snapshot as the
-            // cloud's side: marked now, what is edited until then is a change from it and stays.
+            // cloud's side: marked now with what that reading gives (a model that was read
+            // has its lines by id alone, and nothing kept of an earlier text), what is edited
+            // until then is a change from it and stays. The merges of this sync still go by
+            // the mark it started with.
             if (!theirs.Exists)
             {
-                mark = new CloudSyncMark(Account, snapshotHash, CloudUserPart.NoVersion, ours.Rules, ours.Layout);
-                modelService.SetCloudSync(modelPath, mark);
+                ModelFiles asRead = ModelFiles.Of(
+                    model with
+                    {
+                        Lines = [.. model.Lines.Select(l => l with { Ends = null })],
+                    }
+                );
+                modelService.SetCloudSync(
+                    modelPath,
+                    new CloudSyncMark(Account, snapshotHash, CloudUserPart.NoVersion, asRead.Rules, asRead.Layout)
+                );
             }
         }
 
