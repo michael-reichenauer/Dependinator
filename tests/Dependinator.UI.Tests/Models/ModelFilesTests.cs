@@ -308,6 +308,140 @@ public class ModelFilesTests
     }
 
     [Fact]
+    public void Read_ShouldTakeAValueOfTheWrongTypeAsNotSet()
+    {
+        var files = new ModelFiles(
+            """
+            {"rule":"must_not_use","nodes":["App.Core",null]}
+            {"rule":"must_not_use","nodes":["App.Core","App.UI"],"why":7,"fix":"yes"}
+            {"cycle":"App","members":"App.Core"}
+            {"cycle":null}
+            """,
+            """
+            {"node":"App.Core","alias":5,"color":"teal","visibility":true}
+            {"in":"App","zoom":"1","offset":[1,"2"],"nodes":{"App.Core":"here","App.UI":[1,2,3],"App.Shared":[5,6,70,80]}}
+            {"in":"App.UI","nodes":[1,2]}
+            {"line":[null,"App.Core"],"label":"x"}
+            {"line":["App.UI","App.Core"],"bends":[[1],"x",[3,4]],"label":7,"at":"here"}
+            {"source":"src/App.slnx","included":"yes"}
+            """
+        );
+
+        var applied = files.ApplyTo(Parsed());
+        var again = ModelFiles.Of(applied, files);
+
+        var app = applied.Nodes.Single(n => n.Name == "App");
+        Assert.True(app is { IsChildrenLayoutCustomized: true, Zoom: null, Offset: null });
+        Assert.Equal(new Rect(5, 6, 70, 80), applied.Nodes.Single(n => n.Name == "App.Shared").Boundary);
+        Assert.True(applied.Nodes.Single(n => n.Name == "App.Core") is { Alias: null, CustomColor: "teal" });
+        Assert.Equal([new Pos(3, 4)], Assert.Single(applied.Lines).SegmentPoints);
+        Assert.Equal("", Assert.Single(applied.Rules).Reason);
+        Assert.Empty(Assert.Single(applied.AcceptedCycles).Members);
+        Assert.DoesNotContain("\"x\"", again.Layout);
+        Assert.Equal(again, ModelFiles.Of(again.ApplyTo(Parsed()), again));
+    }
+
+    [Fact]
+    public void Of_ShouldKeepWhatANewerVersionWroteOnALineItKnows()
+    {
+        var previous = new ModelFiles(
+            """{"rule":"must_not_use","nodes":["App.Core","App.UI"],"why":"Old","owner":"team-a"}""",
+            """
+            {"option":"showExternals"}
+            {"node":"App.Core","alias":"Old","pinned":true}
+            {"in":"App","nodes":{},"grid":40}
+            """
+        );
+
+        var files = ModelFiles.Of(Edited(), previous);
+
+        Assert.Contains("\"why\":\"Core ships without the UI\",\"owner\":\"team-a\"}", files.Rules);
+        Assert.Contains("""{"option":"showExternals"}""", files.Layout);
+        Assert.Contains("\"alias\":\"The core\"", files.Layout);
+        Assert.Contains("\"pinned\":true}", files.Layout);
+        Assert.Contains("\"grid\":40}", files.Layout);
+        Assert.Equal(files, ModelFiles.Of(Edited(), files));
+    }
+
+    [Fact]
+    public void Of_ShouldNameALineOfASavedModelAsTheOldTextDoes()
+    {
+        // A saved model has only the id of a routed line without a label
+        var saved = Parsed() with
+        {
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.FromInheritance("App.UI", "App.Core").Value,
+                    SegmentPoints = [new Pos(7, 8)],
+                    IsSegmentsUserSet = true,
+                },
+            ],
+        };
+        var previous = new ModelFiles("", """{"line":["App.UI","App.Core"],"inherits":true,"bends":[[1,2]]}""");
+
+        Assert.DoesNotContain("line", ModelFiles.Of(saved).Layout);
+        Assert.Contains(
+            """{"line":["App.UI","App.Core"],"inherits":true,"bends":[[7,8]]}""",
+            ModelFiles.Of(saved, previous).Layout
+        );
+    }
+
+    [Fact]
+    public void Of_ShouldLeaveThePlacesOfMemberRowsToTheirCard()
+    {
+        var model = Parsed();
+        model = model with
+        {
+            Nodes =
+            [
+                .. model.Nodes.Select(n => n.Name == "App.UI.View" ? n with { IsChildrenLayoutCustomized = true } : n),
+                Node("App.UI.View.Run()", "App.UI.View", new Rect(0, 16, 200, 16), "MethodMember"),
+                Node("App.UI.View.Inner", "App.UI.View", new Rect(20, 200, 100, 100), "Type"),
+            ],
+        };
+
+        var layout = ModelFiles.Of(model).Layout;
+
+        Assert.Contains("""{"in":"App.UI.View","nodes":{"App.UI.View.Inner":[20,200,100,100]}}""", layout);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldDropTheAutomaticBendsOfAContainerTheTextArranges()
+    {
+        var model = Parsed() with
+        {
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI", "App.Core").Value,
+                    SegmentPoints = [new Pos(1, 2)],
+                    IsSegmentsUserSet = false,
+                    Description = "Parsed",
+                    Ends = new("App.UI", "App.Core", false),
+                },
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI.View", "App.UI").Value,
+                    SegmentPoints = [new Pos(3, 4)],
+                    IsSegmentsUserSet = false,
+                    Ends = new("App.UI.View", "App.UI", false),
+                },
+            ],
+        };
+
+        var applied = new ModelFiles("", """{"in":"App","nodes":{"App.Core":[120,40,200,100]}}""").ApplyTo(model);
+
+        // The line between App's children loses its bend and keeps what the parse said; the
+        // line inside App.UI, which the text leaves alone, keeps its bend
+        Assert.Equal(2, applied.Lines.Count);
+        Assert.True(applied.Lines[0] is { SegmentPoints.Count: 0, Description: "Parsed" });
+        Assert.Equal([new Pos(3, 4)], applied.Lines[1].SegmentPoints);
+    }
+
+    [Fact]
     public void Of_ShouldKeepWhatIsAboutMissingCode_UntilToldToDropIt()
     {
         var previous = new ModelFiles(

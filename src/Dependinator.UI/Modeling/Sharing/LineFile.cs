@@ -67,9 +67,9 @@ static class LineFile
             {
                 subject = subjectOf(json);
             }
-            catch (Exception e) when (e is InvalidOperationException or FormatException)
+            catch (FormatException)
             {
-                // A known kind of line with a value of the wrong type
+                // A known kind of line that does not say what it is about
                 lines.UnreadableCount++;
                 continue;
             }
@@ -82,18 +82,33 @@ static class LineFile
         return lines;
     }
 
+    // old: the lines of the text that is replaced. Its lines of an unknown kind are written
+    // again, and so is what an old line says in properties this version does not know
+    // (knownProperties are the ones it does): a teammate's newer version wrote them.
     public static string Write(
         string fileKind,
         IReadOnlyDictionary<LineSubject, JsonObject> lines,
-        IEnumerable<string> unknown
+        FileLines old,
+        IReadOnlySet<string> knownProperties
     )
     {
+        foreach (var (subject, json) in lines)
+        {
+            if (!old.Lines.TryGetValue(subject, out var oldJson) || ReferenceEquals(oldJson, json))
+                continue;
+            foreach (var (name, value) in oldJson.Where(p => !knownProperties.Contains(p.Key)))
+            {
+                if (!json.ContainsKey(name))
+                    json[name] = value?.DeepClone();
+            }
+        }
+
         var header = new JsonObject { [HeaderProperty] = fileKind, ["version"] = FormatVersion };
         var text = new System.Text.StringBuilder();
         text.Append(header.ToJsonString(jsonOptions)).Append('\n');
         foreach (var (_, json) in lines.OrderBy(l => l.Key))
             text.Append(json.ToJsonString(jsonOptions)).Append('\n');
-        foreach (var line in unknown.Order(StringComparer.Ordinal))
+        foreach (var line in old.Unknown.Order(StringComparer.Ordinal))
             text.Append(line).Append('\n');
         return text.ToString();
     }
@@ -113,21 +128,34 @@ static class LineFile
     }
 }
 
-// Reads the values of a line; a value of the wrong type throws (LineFile.Read counts the line
-// as unreadable), a missing one is null.
+// Reads the values of a line. A value that is missing or of another type is null (not set):
+// one odd value, written by hand or left by a merge, must not stop the file from being read.
 static class JsonLineExtensions
 {
-    public static string? Text(this JsonObject json, string name) => json[name]?.GetValue<string>();
+    public static string? Text(this JsonObject json, string name) => AsText(json[name]);
 
-    public static bool Flag(this JsonObject json, string name) => json[name]?.GetValue<bool>() ?? false;
+    public static bool Flag(this JsonObject json, string name) =>
+        json[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
-    public static double? Number(this JsonObject json, string name) => json[name]?.GetValue<double>();
+    public static double? Number(this JsonObject json, string name) => AsNumber(json[name]);
 
+    // The texts of an array; null when it is no array of only texts.
     public static IReadOnlyList<string>? Texts(this JsonObject json, string name) =>
-        json[name] is JsonArray array ? [.. array.Select(v => v!.GetValue<string>())] : null;
+        json[name] is JsonArray array && array.Select(AsText).ToList() is var texts && !texts.Contains(null)
+            ? texts!
+            : null;
 
+    // The numbers of an array; null when it is no array of only numbers.
     public static IReadOnlyList<double>? Numbers(this JsonNode? node) =>
-        node is JsonArray array ? [.. array.Select(v => v!.GetValue<double>())] : null;
+        node is JsonArray array && array.Select(AsNumber).ToList() is var numbers && !numbers.Contains(null)
+            ? [.. numbers.Select(n => n!.Value)]
+            : null;
+
+    static string? AsText(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    static double? AsNumber(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number) ? number : null;
 
     public static JsonArray ToJsonArray(this IEnumerable<string> texts) => new([.. texts.Select(t => (JsonNode)t)]);
 

@@ -71,7 +71,7 @@ static class RulesFile
             Add(json);
         }
 
-        return LineFile.Write(FileKind, lines, LineFile.Read(previous, SubjectOf).Unknown);
+        return LineFile.Write(FileKind, lines, LineFile.Read(previous, SubjectOf), KnownProperties);
     }
 
     // The model with the decisions of the text in place of its own.
@@ -141,6 +141,20 @@ static class RulesFile
         };
     }
 
+    static readonly HashSet<string> KnownProperties =
+    [
+        Rule,
+        Allow,
+        Cycle,
+        Dismissed,
+        "nodes",
+        "source",
+        "target",
+        "members",
+        "why",
+        "fix",
+    ];
+
     const int RuleOrder = 0;
     const int AllowOrder = 1;
     const int CycleOrder = 2;
@@ -162,7 +176,7 @@ static class RulesFile
             return new(
                 CycleOrder,
                 LineSubject.KeyOf([
-                    json.Text(Cycle) ?? "",
+                    json.Text(Cycle) ?? throw new FormatException("A cycle needs its container"),
                     .. (json.Texts("members") ?? []).Distinct().Order(StringComparer.Ordinal),
                 ])
             );

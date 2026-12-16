@@ -33,8 +33,10 @@ synced as before.
 - `LineFile` is the format: one JSON object per line, a header line first, lines sorted by kind
   and name, names written as they are (`List<T>`). A reader skips what is no JSON object
   (conflict markers, half a line) and takes the last line for a subject, so a `merge=union`
-  merge cannot break a file. Lines of a kind the version does not know are kept and written
-  back: an older version must not remove what a teammate's newer one wrote.
+  merge cannot break a file. A value of the wrong type is "not set", never an error. Lines of a
+  kind the version does not know are kept and written back, and so are unknown properties on a
+  line it knows (`KnownProperties`): an older version must not remove what a teammate's newer
+  one wrote. A new property therefore goes into `KnownProperties` with the code that reads it.
 - `RulesFile`: `rule`, `allow`, `cycle`, `dismissed` lines, rule kinds by the names the AI and
   the MCP tools use (`ArchitectureRule.KindNames`). Nothing is dropped for missing nodes: the
   model keeps such a rule and shows it as unresolved.
@@ -48,8 +50,8 @@ What to know before building on it:
 - **A line is named by its ends, but a saved `LineDto` has only the hashed id** (and the names
   only with a label). `LineDto.Ends` carries them from `Model.SerializeToDto` in memory only
   (`[JsonIgnore]`, so the content hash of a saved model is unchanged). A `ModelDto` read from
-  storage has no ends: its routed lines without a label are not written. Make the texts from a
-  live model's DTO.
+  storage has no ends: its routed lines without a label are written only when the old text
+  names them (the id is matched). Make the texts from a live model's DTO.
 - **`keepMissing` decides about lines for code that is gone.** With it, what the old text says
   about nodes the model does not have is kept (an alias, a container, a child's place in a
   container, a line with a missing end). Without it they are dropped. The design: drop only when
@@ -61,6 +63,12 @@ What to know before building on it:
   already, else it loses it and the container is flagged for a layout (which places only the
   new children of an arranged container). A container the text does not have is the layout's
   again. What a node inherits from a hidden ancestor is worked out again from the text.
+  A line drawn in a container that the text arranges anew loses its automatic bends (they were
+  made for the old places) and is straight until it is routed again; with a DTO read from
+  storage no ends are known, so then every automatic bend goes when any container is arranged
+  anew. Phase 2 should route those lines (`LineRoutes`) once the model is loaded.
+- Member rows are not in a container's line: their card places them (`MemberCard`), by how it
+  is folded on each device.
 - Places are written as whole numbers, a container's zoom with 6 decimals and its offset with
   one, so a model is not byte-identical after a round trip. It is stable from then on.
 - Not in the texts: a container the user only panned or zoomed inside (that does not set
@@ -68,6 +76,17 @@ What to know before building on it:
   same automatic colors is open.
 - Measured on the demo (12,865 nodes, server): 29 ms to write, 54 ms to apply. The browser app
   is about 10 times slower.
+
+Known and left for phase 2 (found in review, they need changes to the app itself):
+
+- **A bent line in a container nobody arranged.** The bends are shared, the places of the nodes
+  are not (bending a line does not set `IsChildrenLayoutCustomized`), so a teammate whose layout
+  differs (another density setting or layout version) gets the bends beside other places. Mark
+  the container arranged when a line in it is bent, or write its places with the line.
+- **Two branches that each draw a note** get the same generated name ("Note 1",
+  `DiagramPlacement.UniqueShortName`), and after a merge the last line wins: one note is lost
+  without a word. Drawn nodes need names that cannot collide (a short random part) before the
+  files are shared.
 
 ## Next
 

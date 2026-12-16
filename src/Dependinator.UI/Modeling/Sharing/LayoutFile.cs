@@ -51,6 +51,7 @@ static class LayoutFile
     public static string Write(ModelDto model, string? previous = null, bool keepMissing = true)
     {
         var old = LineFile.Read(previous, SubjectOf);
+        var oldEnds = EndsById(old);
         var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
         var childrenOf = ChildrenOf(model.Nodes);
 
@@ -77,7 +78,7 @@ static class LayoutFile
                 foreach (var (name, place) in oldPlaces.Where(p => !names.Contains(p.Key) && p.Value is not null))
                     places[name] = place!.DeepClone();
             }
-            foreach (var child in childrenOf[node.Name].Where(c => c.Boundary is not null))
+            foreach (var child in childrenOf[node.Name].Where(c => c.Boundary is not null && !IsMemberRow(c)))
                 places[child.Name] = ToJson(child.Boundary!);
             if (places.Count == 0)
                 continue;
@@ -116,8 +117,8 @@ static class LayoutFile
 
         foreach (var line in model.Lines)
         {
-            if (Ends(line) is not { } ends)
-                continue; // A line read from a saved model: only its hashed id is known
+            if (Ends(line, oldEnds) is not { } ends)
+                continue; // Read from a saved model and not in the old text: only its hashed id is known
             var json = new JsonObject { [Line] = new JsonArray(ends.Source, ends.Target) };
             json.SetFlag("inherits", ends.IsInheritance);
             if (IsUserRouted(line))
@@ -150,7 +151,7 @@ static class LayoutFile
             }
         }
 
-        return LineFile.Write(FileKind, lines, old.Unknown);
+        return LineFile.Write(FileKind, lines, old, KnownProperties);
     }
 
     // The model with the look of the text in place of its own: what the text does not say is
@@ -176,7 +177,7 @@ static class LayoutFile
                 IsUserSetHidden = visibility != NodeVisibility.Visible,
             };
         }
-        ApplyPlaces(nodes, file);
+        var arrangedAnew = ApplyPlaces(nodes, file);
         ApplyInheritedVisibility(nodes);
 
         var sources = file.Where(l => l.Key.Order == SourceOrder).ToDictionary(l => l.Key.Key, l => l.Value);
@@ -205,7 +206,7 @@ static class LayoutFile
             ],
             Nodes = nodes.ToList(),
             Links = Links(model, file, nodes),
-            Lines = Lines(model, file, nodes),
+            Lines = Lines(model, file, nodes, arrangedAnew),
         };
     }
 
@@ -255,9 +256,11 @@ static class LayoutFile
     // A container of the text has its children where the text says. A child the text does not
     // place keeps its place when the model had the container arranged too (the place was made
     // among these siblings), else it is placed anew. A container the text does not have is
-    // the layout's again.
-    static void ApplyPlaces(NodeList nodes, Dictionary<LineSubject, JsonObject> file)
+    // the layout's again. Returns the containers whose children the text moved or handed back
+    // to the layout.
+    static HashSet<string> ApplyPlaces(NodeList nodes, Dictionary<LineSubject, JsonObject> file)
     {
+        HashSet<string> arrangedAnew = new(StringComparer.Ordinal);
         var childrenOf = ChildrenOf(nodes.ToList());
         foreach (var name in nodes.Names)
         {
@@ -265,7 +268,10 @@ static class LayoutFile
             if (file.GetValueOrDefault(new(InOrder, name)) is not { } json)
             {
                 if (node.IsChildrenLayoutCustomized)
+                {
                     nodes[name] = node with { IsChildrenLayoutCustomized = false, IsChildrenLayoutRequired = true };
+                    arrangedAnew.Add(name);
+                }
                 continue;
             }
 
@@ -275,15 +281,16 @@ static class LayoutFile
             {
                 if (places?[child.Name].Numbers() is { Count: 4 } place)
                 {
-                    nodes[child.Name] = nodes[child.Name] with
-                    {
-                        Boundary = new Rect(place[0], place[1], place[2], place[3]),
-                    };
+                    var boundary = new Rect(place[0], place[1], place[2], place[3]);
+                    if (child.Boundary != boundary)
+                        arrangedAnew.Add(name);
+                    nodes[child.Name] = nodes[child.Name] with { Boundary = boundary };
                 }
                 else if (!node.IsChildrenLayoutCustomized && child.Boundary is not null)
                 {
                     nodes[child.Name] = nodes[child.Name] with { Boundary = null };
                     isPlaceLost = true;
+                    arrangedAnew.Add(name);
                 }
             }
 
@@ -295,6 +302,7 @@ static class LayoutFile
                 Offset = json["offset"].Numbers() is { Count: 2 } offset ? new Pos(offset[0], offset[1]) : null,
             };
         }
+        return arrangedAnew;
     }
 
     // What a node inherits follows from what the user set on its ancestors (Node.Visibility):
@@ -338,9 +346,30 @@ static class LayoutFile
         ];
 
     // The model's lines keep what the layout and the parse made (automatic bends, the parsed
-    // description); the user's bends and labels are the text's.
-    static IReadOnlyList<LineDto> Lines(ModelDto model, Dictionary<LineSubject, JsonObject> file, NodeList nodes)
+    // description); the user's bends and labels are the text's. An automatic bend was made for
+    // where the nodes were: it goes with a line drawn in a container that is arranged anew, and
+    // with every line whose ends are not known when any container is.
+    static IReadOnlyList<LineDto> Lines(
+        ModelDto model,
+        Dictionary<LineSubject, JsonObject> file,
+        NodeList nodes,
+        IReadOnlySet<string> arrangedAnew
+    )
     {
+        // A line is drawn in the container of its ends, or in the end that holds the other
+        bool IsMoved(LineDto line)
+        {
+            if (arrangedAnew.Count == 0)
+                return false;
+            if (line.Ends is not { } ends || !nodes.Contains(ends.Source) || !nodes.Contains(ends.Target))
+                return true;
+            var drawnIn =
+                nodes[ends.Source].ParentName == ends.Target ? ends.Target
+                : nodes[ends.Target].ParentName == ends.Source ? ends.Source
+                : nodes[ends.Source].ParentName;
+            return arrangedAnew.Contains(drawnIn);
+        }
+
         List<string> ids = [];
         Dictionary<string, LineDto> lines = [];
         foreach (var line in model.Lines)
@@ -348,7 +377,7 @@ static class LayoutFile
             var isUserRouted = IsUserRouted(line);
             var made = line with
             {
-                SegmentPoints = isUserRouted ? [] : line.SegmentPoints,
+                SegmentPoints = isUserRouted || IsMoved(line) ? [] : line.SegmentPoints,
                 IsSegmentsUserSet = isUserRouted ? false : line.IsSegmentsUserSet,
                 Label = null,
                 LabelDescription = null,
@@ -404,20 +433,54 @@ static class LayoutFile
     // What a line is about; null for a kind of line this version does not know.
     static LineSubject? SubjectOf(JsonObject json)
     {
-        if (json.Text(Option) is { } option)
-            return new(OptionOrder, option);
-        if (json.Text(Source) is { } source)
-            return new(SourceOrder, source);
-        if (json.Text(In) is { } container)
-            return new(InOrder, container);
-        if (json.Text(Node) is { } node)
-            return new(NodeOrder, node);
+        if (json.ContainsKey(Option))
+            return json.Text(Option) == IncludeTestProjects ? new(OptionOrder, IncludeTestProjects) : null;
+        if (json.ContainsKey(Source))
+            return new(SourceOrder, Name(json, Source));
+        if (json.ContainsKey(In))
+            return new(InOrder, Name(json, In));
+        if (json.ContainsKey(Node))
+            return new(NodeOrder, Name(json, Node));
         if (json.ContainsKey(Line))
             return new(LineOrder, LineKey(TwoEnds(json, Line)[0], TwoEnds(json, Line)[1], json.Flag("inherits")));
         if (json.ContainsKey(Link))
             return new(LinkOrder, LineSubject.KeyOf(TwoEnds(json, Link)));
         return null;
     }
+
+    static readonly HashSet<string> KnownProperties =
+    [
+        Option,
+        Source,
+        "included",
+        "shownIn",
+        In,
+        "zoom",
+        "offset",
+        "nodes",
+        Node,
+        "drawn",
+        "parent",
+        "type",
+        "text",
+        "baseColor",
+        "alias",
+        "color",
+        "icon",
+        "iconColor",
+        "visibility",
+        Line,
+        "inherits",
+        "bends",
+        "label",
+        "about",
+        "at",
+        Link,
+        "config",
+    ];
+
+    static string Name(JsonObject json, string property) =>
+        json.Text(property) ?? throw new FormatException($"'{property}' needs a name");
 
     static IReadOnlyList<string> TwoEnds(JsonObject json, string property) =>
         json.Texts(property) is { Count: 2 } ends ? ends : throw new FormatException($"'{property}' needs two ends");
@@ -440,10 +503,17 @@ static class LayoutFile
             _ => false,
         };
 
-    static (string Source, string Target, bool IsInheritance)? Ends(LineDto line)
+    // The ends of a line: as the model that made the DTO knows them, as the old text names the
+    // line with this id, or as the label names them.
+    static (string Source, string Target, bool IsInheritance)? Ends(
+        LineDto line,
+        IReadOnlyDictionary<string, (string Source, string Target, bool IsInheritance)> oldEnds
+    )
     {
         if (line.Ends is { } ends)
             return (ends.Source, ends.Target, ends.IsInheritance);
+        if (oldEnds.TryGetValue(line.LineId, out var named))
+            return named;
         if (line.Source is not { } source || line.Target is not { } target)
             return null;
         // A label waiting for its line has its ends; the id tells which line of the two
@@ -451,6 +521,22 @@ static class LayoutFile
             : line.LineId == LineId.FromInheritance(source, target).Value ? (source, target, true)
             : null;
     }
+
+    static Dictionary<string, (string Source, string Target, bool IsInheritance)> EndsById(FileLines old)
+    {
+        Dictionary<string, (string, string, bool)> ends = [];
+        foreach (var (_, json) in old.Lines.Where(l => l.Key.Order == LineOrder))
+        {
+            var (source, target) = (TwoEnds(json, Line)[0], TwoEnds(json, Line)[1]);
+            var isInheritance = json.Flag("inherits");
+            var id = isInheritance ? LineId.FromInheritance(source, target) : LineId.From(source, target);
+            ends[id.Value] = (source, target, isInheritance);
+        }
+        return ends;
+    }
+
+    // A member row is placed by its card (MemberCard), by how the card is folded on this device.
+    static bool IsMemberRow(NodeDto node) => Enums.To(node.Type, Parsing.NodeType.None).IsMember;
 
     static bool IsUserRouted(LineDto line) => line.SegmentPoints.Count > 0 && (line.IsSegmentsUserSet ?? true);
 
