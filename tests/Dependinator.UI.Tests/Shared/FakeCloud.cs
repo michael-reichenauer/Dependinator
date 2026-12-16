@@ -23,6 +23,7 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
     public int UserPartPulls;
     public int ListCalls;
     public Error? PushError;
+    public Error? UserPartPushError;
     public Error? AuthError;
     public Error? DeleteError;
 
@@ -101,6 +102,8 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
     {
         if (OnUserPartPush is { } onPush)
             await onPush();
+        if (UserPartPushError is { } error)
+            return error;
         if ((UserPart?.Version ?? CloudUserPart.NoVersion) != baseVersion)
             return new CloudUserPartResult(false, UserPart ?? new CloudUserPart(Key, CloudUserPart.NoVersion, "", ""));
 

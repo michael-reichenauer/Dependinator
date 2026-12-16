@@ -152,10 +152,11 @@ public class ModelServiceSavedModelTests
             });
 
         AssertOk(await modelService.LoadAsync(Path));
-        int parsedNodes = modelMgr.WithModel(m => m.Nodes.Count);
         AssertOk(await change!.WaitAsync(Timeout));
 
-        Assert.Equal(parsedNodes, nodesWhenChanged);
+        // All of the parse, as the copy made of the same one (the model itself is being
+        // filled with the change by now, so its nodes are not counted here)
+        Assert.Equal(cloudCopy.Nodes.Count, nodesWhenChanged);
     }
 
     // The first parse of a model the user left goes on for as long as it takes: a change of

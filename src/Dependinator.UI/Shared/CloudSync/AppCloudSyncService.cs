@@ -473,6 +473,15 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             cloud = pushed with { UserPartVersion = theirs.Exists ? theirs.Version : null };
             UpsertCloudModel(cloud);
             snapshotHash = pushed.ContentHash;
+
+            // The snapshot is the whole model, the user's part as it is now included. Should
+            // the part not get stored below, the next sync reads it from this snapshot as the
+            // cloud's side: marked now, what is edited until then is a change from it and stays.
+            if (!theirs.Exists)
+            {
+                mark = new CloudSyncMark(Account, snapshotHash, CloudUserPart.NoVersion, ours.Rules, ours.Layout);
+                modelService.SetCloudSync(modelPath, mark);
+            }
         }
 
         // Beside a snapshot the cloud has, the user's part is stored before this device's is: a cloud copy with a

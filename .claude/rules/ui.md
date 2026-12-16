@@ -567,6 +567,16 @@ there is no conflict any more. The lessons of that design that still hold are ke
   - A model that was read has its lines by id alone (`LineDto.Ends` is not saved), so its
     layout text had no bends. `LayoutFile.AddEndsOfReadLines` finds the ends of the bent
     lines among the pairs the links run between.
+  - A first sync marks the model as soon as its snapshot is sent: should the user's part
+    then not get stored, the next sync reads it from that snapshot, and without the mark
+    this device's own older state won over what was edited since.
+  - `LayoutFile.DrawnIn` is the nearest container of both ends, which need not be siblings.
+- **A refresh that ends in a model just cleared for a load removed its root** (found by a
+  unit test that crashed 1 run in 20, a stack overflow in `StructureService.GetOrCreateParent`;
+  older than this work): the root has no children then, and `ClearNotUpdated` took it for a
+  stale node. It never removes the root now, and `RefreshModelAsync` leaves a model of
+  another path alone. `dotnet test` prints a crashed run as "Passed!" with fewer tests on
+  its summary line: compare the totals, or look for "aborted".
 - Deleting the cloud model removes both blobs and the model's mark. A cloud model that is
   gone (deleted from another device) is made again from this device's model.
 - Known and left:

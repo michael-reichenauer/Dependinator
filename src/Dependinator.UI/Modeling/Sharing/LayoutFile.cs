@@ -462,14 +462,24 @@ static class LayoutFile
         return [.. ids.Select(id => lines[id])];
     }
 
-    // The container a line is drawn in: the one that holds both its ends, or the end that
+    // The container a line is drawn in: the nearest one that holds both its ends (they need
+    // not be its children: a line can run between nodes of two containers), or the end that
     // holds the other. Null when an end is not in the model.
-    static string? DrawnIn(string source, string target, IReadOnlyDictionary<string, string> parentOf) =>
-        !parentOf.TryGetValue(source, out var sourceParent) || !parentOf.TryGetValue(target, out var targetParent)
-            ? null
-        : sourceParent == target ? target
-        : targetParent == source ? source
-        : sourceParent;
+    static string? DrawnIn(string source, string target, IReadOnlyDictionary<string, string> parentOf)
+    {
+        if (!parentOf.ContainsKey(source) || !parentOf.ContainsKey(target))
+            return null;
+
+        HashSet<string> aboveSource = new(StringComparer.Ordinal);
+        for (var n = source; parentOf.ContainsKey(n) && aboveSource.Add(n); n = parentOf[n]) { }
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        for (var n = target; parentOf.ContainsKey(n) && seen.Add(n); n = parentOf[n])
+        {
+            if (aboveSource.Contains(n))
+                return n;
+        }
+        return parentOf[source];
+    }
 
     // What a line is about; null for a kind of line this version does not know.
     static LineSubject? SubjectOf(JsonObject json)
@@ -596,10 +606,14 @@ static class LayoutFile
             return path;
         }
 
+        // A line whose ends no link gives any more (the code changed since it was bent) is
+        // never found: the search of every pair stops at a number of them, or each text made
+        // of a large read model took seconds.
+        const int MaxPairs = 300_000;
         HashSet<(string, string)> tried = [];
         void Try(string source, string target)
         {
-            if (unknown.Count == 0 || !tried.Add((source, target)))
+            if (unknown.Count == 0 || tried.Count >= MaxPairs || !tried.Add((source, target)))
                 return;
             var (id, inheritId) = (LineId.From(source, target).Value, LineId.FromInheritance(source, target).Value);
             if (unknown.Remove(id))
@@ -614,7 +628,7 @@ static class LayoutFile
         {
             foreach (var link in model.Links)
             {
-                if (unknown.Count == 0)
+                if (unknown.Count == 0 || tried.Count >= MaxPairs)
                     return;
                 var (source, target) = (Path(link.SourceName), Path(link.TargetName));
                 int common = 0;

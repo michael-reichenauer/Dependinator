@@ -587,6 +587,10 @@ class ModelService : IModelService, IDisposable
 
         using (var model = modelMgr.UseModel())
         {
+            // Another model was opened while this one was parsed: what the parse did not
+            // update is all of that model
+            if (model.Path != path)
+                return Result.Ok;
             modelStructureService.ClearNotUpdated(model);
             PassThroughService.UpdatePassThroughFlags(model);
         }

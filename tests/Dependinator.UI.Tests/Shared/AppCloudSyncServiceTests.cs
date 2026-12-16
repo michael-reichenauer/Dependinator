@@ -352,6 +352,29 @@ public class AppCloudSyncServiceTests
         Assert.Equal(0, device.ModelChanges);
     }
 
+    // The first sync sent the snapshot and failed before the user's part was stored: the
+    // next one reads the part from that snapshot, this device's own, which must not win over
+    // what was edited since
+    [Fact]
+    public async Task Sync_ShouldKeepLaterEdits_WhenTheFirstSyncStoredOnlyTheSnapshot()
+    {
+        FakeCloud cloud = new() { UserPartPushError = new Error("Not stored.") };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+        device.SetAlias(Api, "The API");
+        AssertError(await device.Sut.SyncNowAsync());
+        Assert.NotNull(cloud.Snapshot);
+
+        device.SetAlias(Core, "Renamed since");
+        device.SetAlias(Api, null);
+        cloud.UserPartPushError = null;
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(("Renamed since", null), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.Contains("Renamed since", cloud.UserPart!.Layout);
+        Assert.DoesNotContain("The API", cloud.UserPart.Layout);
+    }
+
     // Nothing of a model is left in the cloud when its first snapshot cannot be sent: a part
     // without a snapshot is in no list, and nobody could delete it
     [Fact]

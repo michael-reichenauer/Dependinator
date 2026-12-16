@@ -703,7 +703,12 @@ public class ModelFilesTests
             ],
         };
 
-        Assert.Contains("""{"line":["App.UI.View","App.Core"],"bends":[[5,6]]}""", ModelFiles.Of(model).Layout);
+        var layout = ModelFiles.Of(model).Layout;
+
+        Assert.Contains("""{"line":["App.UI.View","App.Core"],"bends":[[5,6]]}""", layout);
+        // Drawn in the container of both, whose places the bends go around
+        Assert.Contains("""{"in":"App",""", layout);
+        Assert.DoesNotContain("""{"in":"App.UI",""", layout);
     }
 
     static ModelDto Parsed() =>
