@@ -73,10 +73,16 @@ interface IModelSharing
     // Whether an edit waits to be written to the files of a shared model
     bool IsWritePending { get; }
 
-    // The files of a model that is not the open one, when the repo has them and the user did
-    // not choose to keep that diagram personal: what its diagram looks like (a source of a
-    // workspace model brings it along). Null when there are none or they cannot be read.
-    Task<ModelFiles?> ReadSharedAsync(string path);
+    // The files of a model that is not the open one, when they say what its diagram looks
+    // like for this user (a source of a workspace model brings it along): the user uses the
+    // repo's files for it, or has not decided and has no diagram of their own for it
+    // (hasOwnModel; with one, opening that model asks first). Null when there are none or
+    // they cannot be read.
+    Task<ModelFiles?> ReadSharedAsync(string path, bool hasOwnModel);
+
+    // Whether the repo has files for the model and the user has not said whether to use
+    // them: the first sync then asks when the model has a diagram of its own.
+    Task<bool> HasUndecidedFilesAsync(string path);
 
     // Reads the files and brings them and the model in line: an edit made here since the last
     // sync is written (merged with what the files got meanwhile), and what the files say that
@@ -390,21 +396,34 @@ class ModelSharing(
         }
     }
 
-    public async Task<ModelFiles?> ReadSharedAsync(string path)
+    public async Task<ModelFiles?> ReadSharedAsync(string path, bool hasOwnModel)
     {
         if (!CanBeShared(path))
             return null;
         try
         {
-            if (await ReadFilesAsync(path) is not Found(var found, var choice))
+            if (await ReadFilesAsync(path) is not Found(var found, var choice) || !found.IsShared)
                 return null;
-            return found.IsShared && choice != SharingChoice.Personal
-                ? new ModelFiles(found.Rules ?? "", found.Layout ?? "")
-                : null;
+            bool isUsed = choice == SharingChoice.Shared || (choice == SharingChoice.Undecided && !hasOwnModel);
+            return isUsed ? new ModelFiles(found.Rules ?? "", found.Layout ?? "") : null;
         }
         catch (Exception)
         {
             return null; // A lost call to the language server: the source comes without
+        }
+    }
+
+    public async Task<bool> HasUndecidedFilesAsync(string path)
+    {
+        if (!CanBeShared(path))
+            return false;
+        try
+        {
+            return await ReadFilesAsync(path) is Found(var found, SharingChoice.Undecided) && found.IsShared;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

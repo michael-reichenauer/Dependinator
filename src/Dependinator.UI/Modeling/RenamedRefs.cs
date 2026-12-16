@@ -102,7 +102,11 @@ static class RenamedRefs
             {
                 // Not drawn yet: the label waits for it, as for a line that comes back
                 if (line.HasLabel && !model.PendingLineLabels.ContainsKey(id))
+                {
                     model.SetPendingLineLabel(id, PendingLineLabel.From(line, source.Name, target.Name));
+                    line.SetLabel(null);
+                    carried.Add(id.Value);
+                }
                 continue;
             }
 
@@ -110,6 +114,9 @@ static class RenamedRefs
             if (line.HasLabel && !newLine.HasLabel)
             {
                 PendingLineLabel.From(line, source.Name, target.Name).ApplyTo(newLine);
+                // The label has moved: the old line, which goes with its node, does not keep
+                // one to come back with after the user changed it on the new line
+                line.SetLabel(null);
                 isCarried = true;
             }
             bool isPlaced =

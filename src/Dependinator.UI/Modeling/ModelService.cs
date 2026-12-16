@@ -607,7 +607,9 @@ class ModelService : IModelService, IDisposable
             // Code that was moved or renamed keeps what the user set on it. For a shared
             // diagram that is a change of its files, written like an edit unless the files
             // changed with the code (ModelSharing.MarkCarried).
-            if (RenameGuess.CarryOver(model) is { IsEmpty: false } carried)
+            // Rules are decisions: they follow a rename only after a parse without errors,
+            // when code that is gone is really gone
+            if (RenameGuess.CarryOver(model, withRules: model.ParseProblems.Count == 0) is { IsEmpty: false } carried)
             {
                 sharing.MarkCarried(carried);
                 // A carried hidden or dimmed state: the parse set the lines' visibility before
@@ -832,7 +834,14 @@ class ModelService : IModelService, IDisposable
                     return (roots, SlnxSourcesWithSlnInModel(m, roots));
                 })
                 : ([], new HashSet<string>());
-            var sourceLayouts = await ReadSourceModelsAsync(newRoots, slnInModel);
+            // Not their shared files when the workspace model has files of its own that the
+            // user has not decided about: on a fresh clone those are the diagram, and what
+            // the sources' files brought would look like a diagram of the user's own to ask about
+            var sourceLayouts = await ReadSourceModelsAsync(
+                newRoots,
+                slnInModel,
+                withFiles: newRoots.Count > 0 && !await sharing.HasUndecidedFilesAsync(path)
+            );
 
             // A refresh whose model was closed while it parsed (another one was opened) is not
             // of the model that is open now.
@@ -883,9 +892,11 @@ class ModelService : IModelService, IDisposable
                         // The source's diagram is as its shared files say, on the code as it
                         // is now; without files, as its own model was saved here
                         var sourceModel =
-                            files is null ? savedModel
-                            : SourceLayout.Parsed(model, rootName) is { } parsed ? files.ApplyTo(parsed)
-                            : null;
+                            files is not null
+                            && SourceLayout.Parsed(model, rootName) is { } parsed
+                            && SourceLayout.IsAbout(files, parsed)
+                                ? files.ApplyTo(parsed)
+                                : savedModel;
                         if (sourceModel is null)
                             continue;
                         SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
@@ -941,22 +952,30 @@ class ModelService : IModelService, IDisposable
     // shared files when the repo has them (they go first, see where they are applied).
     async Task<IReadOnlyList<(string RootName, ModelDto? Model, ModelFiles? Files)>> ReadSourceModelsAsync(
         IReadOnlyList<Parsing.ParsedSource> sources,
-        IReadOnlySet<string> slnInModel
+        IReadOnlySet<string> slnInModel,
+        bool withFiles
     )
     {
         var models = await Task.WhenAll(
             sources.Select(async source =>
-                (
-                    source.RootName,
-                    Model: await persistenceService.ReadAsync(source.Path) is ModelDto model ? model
-                    : !slnInModel.Contains(source.Path)
-                    && SlnxMigration.SlnPath(source.Path) is { } slnPath
-                    && await persistenceService.ReadAsync(slnPath) is ModelDto slnModel
-                        ? slnModel
-                    : null,
-                    Files: await sharing.ReadSharedAsync(source.Path)
-                )
-            )
+            {
+                var own = await persistenceService.ReadAsync(source.Path) is ModelDto model ? model : null;
+                var saved = own
+                    ?? (
+                        !slnInModel.Contains(source.Path)
+                        && SlnxMigration.SlnPath(source.Path) is { } slnPath
+                        && await persistenceService.ReadAsync(slnPath) is ModelDto slnModel
+                            ? slnModel
+                            : null
+                    );
+                // A solution migrated inside the workspace model keeps what the user set on
+                // its projects there: nothing is brought over them
+                var files =
+                    withFiles && !slnInModel.Contains(source.Path)
+                        ? await sharing.ReadSharedAsync(source.Path, hasOwnModel: saved is not null)
+                        : null;
+                return (source.RootName, Model: saved, Files: files);
+            })
         );
         return [.. models.Where(m => m.Model is not null || m.Files is not null)];
     }

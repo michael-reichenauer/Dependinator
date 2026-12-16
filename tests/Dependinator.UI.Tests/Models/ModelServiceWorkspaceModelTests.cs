@@ -610,7 +610,7 @@ public class ModelServiceWorkspaceModelTests
     public async Task LoadAsync_ShouldBringTheLayoutOfASourcesSharedFiles()
     {
         var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
-        sharing.Setup(s => s.ReadSharedAsync(Solution)).ReturnsAsync(files);
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
         using var modelService = CreateModelService();
 
         AssertOk(await modelService.LoadAsync(ModelPath));
@@ -624,8 +624,34 @@ public class ModelServiceWorkspaceModelTests
         });
         // A shared workspace diagram gets what came along written to its own files
         sharing.Verify(s =>
-            s.MarkCarried(It.Is<RenameGuess.Carried>(c => c.Nodes.Contains("Core") && !c.Nodes.Contains("web")))
+            s.MarkCarried(
+                It.Is<RenameGuess.Carried>(c =>
+                    c.Nodes.Contains("Core") && c.Nodes.Contains("App*sln") && !c.Nodes.Contains("web.main*ts")
+                )
+            )
         );
+    }
+
+    // The user arranged the solution in its own model and has not said whether to use the
+    // team's files for it: opening that model asks, so the own diagram is what comes along.
+    // And a workspace model with undecided files of its own takes no source's files at all
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LoadAsync_ShouldNotBringASourcesSharedFiles_WhenTheUserHasNotDecided(bool isWorkspaceUndecided)
+    {
+        var teams = SolutionModel("App*sln");
+        teams = teams with { Nodes = [.. teams.Nodes.Select(n => n.Alias is null ? n : n with { Alias = "Team" })] };
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(teams);
+        persistenceService.Setup(p => p.ReadAsync(Solution)).ReturnsAsync(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+        sharing.Setup(s => s.ReadSharedAsync(Solution, true)).ReturnsAsync(isWorkspaceUndecided ? files : null);
+        sharing.Setup(s => s.HasUndecidedFilesAsync(ModelPath)).ReturnsAsync(isWorkspaceUndecided);
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        Assert.Equal("The core", modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
     }
 
     // The solution was migrated to .slnx after the user laid it out as an .sln: the .slnx has no

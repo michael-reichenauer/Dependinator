@@ -26,7 +26,7 @@ public class RenameGuessTests
         links = [];
         beforeCarry?.Invoke();
         beforeCarry = null;
-        last = RenameGuess.CarryOver(model);
+        last = RenameGuess.CarryOver(model, withRules);
         var carried = last.Nodes;
         structure.ClearNotUpdated(model);
         return carried;
@@ -34,6 +34,7 @@ public class RenameGuessTests
 
     // Run when the next parse has added its nodes: what drawing the parse while it runs does
     Action? beforeCarry;
+    bool withRules = true;
 
     // The links the next parse gives
     (string Source, string Target)[] links = [];
@@ -330,6 +331,25 @@ public class RenameGuessTests
         Assert.False(newOuter.IsSegmentsUserSet);
         Assert.Equal([newInner.Id.Value, newOuter.Id.Value], last.Lines.Order());
         Assert.DoesNotContain(LineId.From("App.UI", "App.Core"), model.Lines.Keys);
+        // The old lines went without their labels: none waits to come back on a rename back
+        Assert.DoesNotContain(LineId.From("App.UI", "App.Core"), model.PendingLineLabels.Keys);
+    }
+
+    // Rules are decisions: after a parse with errors, code that is gone may only not compile
+    [Fact]
+    public void CarryOver_ShouldLeaveTheRules_WhenAskedTo()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Namespace("App.UI"), Type("App.Core.Parser"));
+        model.AddRule(new ArchitectureRule("App.Core", "App.UI"));
+        NodeOf(model, "App.Core").SetAlias("Core");
+
+        withRules = false;
+        Parse(model, Namespace("App"), Namespace("App.Kernel"), Namespace("App.UI"), Type("App.Kernel.Parser"));
+
+        Assert.False(last.IsRules);
+        Assert.Equal("App.Core", Assert.Single(model.Rules).FromName);
+        Assert.Equal("Core", NodeOf(model, "App.Kernel").Alias);
     }
 
     // What the user set on the new node while the parse was drawn is not replaced
