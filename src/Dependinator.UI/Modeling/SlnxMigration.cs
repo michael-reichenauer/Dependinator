@@ -41,6 +41,8 @@ static class SlnxMigration
         return slnModel with
         {
             Name = slnxPath,
+            // The .slnx model has a cloud copy of its own, which the .sln model never met
+            CloudSync = null,
             Nodes =
             [
                 .. slnModel.Nodes.Select(n => n with { Name = names.Of(n.Name), ParentName = names.Of(n.ParentName) }),

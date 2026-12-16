@@ -119,6 +119,20 @@ public class CloudModelSerializerTests
         Assert.NotEqual(hash, CloudModelSerializer.GetStructureHash(moreLinks));
     }
 
+    // A note or a drawn link is the user's, sent with the layout: counted as structure, an
+    // edit on one device was a new snapshot, taken by every device that shows the model
+    [Fact]
+    public void GetStructureHash_ShouldBeTheSame_WhateverTheUserDrew()
+    {
+        ModelDto model = Model([Node("App"), Node("App.Core", parent: "App")]);
+        ModelDto withNote = Model(
+            [.. model.Nodes, Node("App.Note 1", parent: "App") with { IsManual = true }],
+            [new LinkDto("App.Note 1", "App.Core", "None") { IsManual = true }]
+        );
+
+        Assert.Equal(CloudModelSerializer.GetStructureHash(model), CloudModelSerializer.GetStructureHash(withNote));
+    }
+
     static ModelDto Model(IReadOnlyList<NodeDto> nodes, IReadOnlyList<LinkDto>? links = null) =>
         new()
         {

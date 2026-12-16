@@ -39,7 +39,9 @@ static class CloudModelSerializer
     // parsed properties, in a fixed order, without anything of the layout. Two models of the
     // same source have the same structure hash whatever was laid out, shown or loaded in which
     // order, so it tells a new parse result from a model that only looks different. A line's
-    // parsed description is not in it: which lines are saved depends on what was shown.
+    // parsed description is not in it: which lines are saved depends on what was shown. Nor
+    // are the nodes and links the user drew (notes, zones): they are the user's part, and
+    // counted here an edit on one device was a new snapshot for every other.
     // It is the hash of a model's snapshot in the cloud: a device sends the snapshot again only
     // when a parse made something else of the model.
     public static string GetStructureHash(ModelDto modelDto)
@@ -48,7 +50,8 @@ static class CloudModelSerializer
         Structure structure = new(
             [
                 .. modelDto
-                    .Nodes.OrderBy(n => n.Name, ordinal)
+                    .Nodes.Where(n => !n.IsManual)
+                    .OrderBy(n => n.Name, ordinal)
                     .Select(n => new NodeDto
                     {
                         Name = n.Name,
@@ -59,7 +62,8 @@ static class CloudModelSerializer
             ],
             [
                 .. modelDto
-                    .Links.OrderBy(l => l.SourceName, ordinal)
+                    .Links.Where(l => !l.IsManual)
+                    .OrderBy(l => l.SourceName, ordinal)
                     .ThenBy(l => l.TargetName, ordinal)
                     .ThenBy(l => l.TargetType, ordinal),
             ],

@@ -243,6 +243,62 @@ public class AppCloudSyncServiceTests
         Assert.True(codespace.Sut.IsCurrentModelSynced);
     }
 
+    // The first sync after the update: the cloud's copy was made by a version that kept the
+    // user's part in the model alone. What that copy says is the cloud's side, on a device
+    // that takes its snapshot and on one that sends its own over it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sync_ShouldTakeTheUsersPartOfACloudCopyMadeWithoutOne(bool isParsedHere)
+    {
+        FakeCloud cloud = new();
+        Device other = new(new FakeCloud(), isParsedHere: true);
+        other.SetAlias(Core, "Newer, in the cloud");
+        cloud.StoreSnapshotOnly(other.Model);
+
+        Device device = new(cloud, isParsedHere);
+        device.SetAlias(Core, "Older, saved here");
+        device.SetAlias(Api, "Only here");
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(("Newer, in the cloud", "Only here"), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.Contains("Newer, in the cloud", cloud.UserPart!.Layout);
+        Assert.Contains("Only here", cloud.UserPart.Layout);
+        Assert.Equal(0, cloud.SnapshotPushes); // The same code
+    }
+
+    // A preview of the app with the released service: its snapshots and marks are not what
+    // the released apps expect, so it sends nothing until the service has the user's part
+    [Fact]
+    public async Task Sync_ShouldSendNothing_WhenTheServiceIsFromBeforeTheUsersPart()
+    {
+        FakeCloud cloud = new() { IsOldService = true };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+
+        Error error = AssertError(await device.Sut.SyncNowAsync());
+
+        Assert.Contains("older than this app", error.Message);
+        Assert.Equal((0, 0), (cloud.SnapshotPushes, cloud.UserPartPushes));
+        Assert.Null(device.Model.CloudSync);
+    }
+
+    // What is in the model in the middle of a parse is not the model: sent as a snapshot it
+    // lacked the nodes to come, and what the cloud says of those looked removed here
+    [Fact]
+    public async Task Sync_ShouldWait_WhileTheModelIsBeingParsed()
+    {
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true) { IsBeingParsed = true };
+
+        AssertOk(await device.Sut.SyncNowAsync());
+        Assert.Equal((0, 0), (cloud.SnapshotPushes, cloud.UserPartPulls));
+
+        device.IsBeingParsed = false;
+        AssertOk(await device.Sut.SyncNowAsync());
+        Assert.Equal(1, cloud.SnapshotPushes);
+    }
+
     // Signed in with another account, the model's mark is of another cloud copy: merged from
     // it, all that copy had and this account's copy has not would be removed here
     [Fact]
@@ -591,6 +647,7 @@ public class AppCloudSyncServiceTests
             modelService.SetupGet(x => x.ContentStamp).Returns(() => new ModelContentStamp(OpenedPath, stamp));
             modelService.SetupGet(x => x.StructureStamp).Returns(() => new ModelContentStamp(OpenedPath, stamp));
             modelService.Setup(x => x.IsParsedHere(It.IsAny<string>())).Returns(isParsedHere);
+            modelService.SetupGet(x => x.IsBeingParsed).Returns(() => IsBeingParsed);
             modelService
                 .Setup(x => x.SetCloudSync(ModelPath, It.IsAny<CloudSyncMark?>()))
                 .Callback(
@@ -637,6 +694,7 @@ public class AppCloudSyncServiceTests
         public ApplicationEvents ApplicationEvents { get; }
         public ModelDto Model { get; private set; }
         public string OpenedPath { get; set; } = ModelPath;
+        public bool IsBeingParsed { get; set; }
         public int ModelChanges { get; private set; }
         public List<string> Infos { get; } = [];
         public long Stamp => stamp;

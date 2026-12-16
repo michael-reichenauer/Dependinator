@@ -137,6 +137,18 @@ public class CloudSyncHttpClientTests
         Assert.EndsWith("/api/models/model-key/user", handler.Request.RequestUri!.ToString());
     }
 
+    // An API from before the user's part has no such address
+    [Fact]
+    public async Task PullUserPartAsync_ShouldReturnNotFound_WhenTheApiHasNoUserPart()
+    {
+        RecordingHandler handler = new(new HttpResponseMessage(HttpStatusCode.NotFound));
+        CloudSyncHttpClient sut = CreateClient(handler);
+
+        Result<CloudUserPart> result = await sut.PullUserPartAsync("model-key");
+
+        Assert.True(result is NotFoundError);
+    }
+
     [Fact]
     public async Task PushUserPartAsync_ShouldPutTheUpdate_AndReturnTheCloudsPartWhenNotStored()
     {

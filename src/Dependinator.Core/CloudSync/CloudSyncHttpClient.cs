@@ -103,7 +103,14 @@ sealed class CloudSyncHttpClient : ICloudSyncHttpClient
 
     public async Task<Result<CloudUserPart>> PullUserPartAsync(string modelKey, CancellationToken ct = default)
     {
-        return await SendAsync<CloudUserPart>(HttpMethod.Get, $"/api/models/{modelKey}/user", ct: ct);
+        // A NotFoundError is of an API from before the user's part: one that has it answers
+        // with an empty part for a model without one.
+        return await SendAsync<CloudUserPart>(
+            HttpMethod.Get,
+            $"/api/models/{modelKey}/user",
+            notFoundAsNone: true,
+            ct: ct
+        );
     }
 
     public async Task<Result<CloudUserPartResult>> PushUserPartAsync(

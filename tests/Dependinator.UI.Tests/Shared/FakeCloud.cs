@@ -26,6 +26,9 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
     public Error? AuthError;
     public Error? DeleteError;
 
+    // A cloud service from before the user's part: it has no such address
+    public bool IsOldService;
+
     // Called when a device has read the user's part, and before one stores its own: what
     // happens meanwhile on that device or another one
     public Action? OnUserPartPull;
@@ -79,6 +82,8 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
     public Task<Result<CloudUserPart>> PullUserPartAsync(string modelPath)
     {
         UserPartPulls++;
+        if (IsOldService)
+            return Task.FromResult<Result<CloudUserPart>>(new NotFoundError("Not found"));
         CloudUserPart part = UserPart ?? new CloudUserPart(Key, CloudUserPart.NoVersion, "", "");
         OnUserPartPull?.Invoke();
         return Task.FromResult<Result<CloudUserPart>>(part);

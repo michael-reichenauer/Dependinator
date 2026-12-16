@@ -92,6 +92,10 @@ interface IModelService
     // model of another machine, any model in the browser app but the demos).
     bool IsParsedHere(string path);
 
+    // A parse (or what else changes the open model as a whole) is at work: the model is then
+    // not all of one parse, and nothing should be made of it for other devices.
+    bool IsBeingParsed { get; }
+
     // Records what the open model, which is the one at modelPath, and its cloud copy have in
     // common now (CloudSyncMark; null: nothing, its cloud copy is gone). Saved with the model.
     void SetCloudSync(string modelPath, CloudSyncMark? mark);
@@ -280,6 +284,8 @@ class ModelService : IModelService, IDisposable
         }
     }
 
+    public bool IsBeingParsed => refreshGate.CurrentCount == 0 || !firstParse.End.IsCompleted;
+
     public bool IsParsedHere(string path) => !ModelPaths.IsDesignModel(path) && modelListService.IsLocalPath(path);
 
     public void SetCloudSync(string modelPath, CloudSyncMark? mark)
@@ -311,16 +317,27 @@ class ModelService : IModelService, IDisposable
             if (modelMgr.ModelPath != modelPath)
                 return NoLongerOpen(modelPath);
 
-            ModelDto current;
-            using (var model = modelMgr.UseModel())
+            // Read, changed and put in place as one step: an edit made between them (the
+            // server host: a node dropped on the circuit's thread) would be replaced by the
+            // model from before it, with nothing left to tell that it was made.
+            ModelDto? current = null;
+            ModelDto? changed = null;
+            var info = await LoadCachedModelDataAsync(modelPath, model =>
+            {
                 current = model.SerializeToDto();
-            if (change(current) is not ModelDto changed)
+                if (change(current) is not ModelDto made)
+                    return null;
+                // The view is each device's own: a model that comes from another device
+                // has that device's, which would move this one's diagram under the user.
+                return changed = made with
+                {
+                    Zoom = current.Zoom,
+                    Offset = current.Offset,
+                    ViewRect = current.ViewRect,
+                };
+            });
+            if (info is null || current is null || changed is null)
                 return false;
-
-            // The view is each device's own: a model that comes from another device has that
-            // device's, which would move this one's diagram under the user.
-            changed = changed with { Zoom = current.Zoom, Offset = current.Offset, ViewRect = current.ViewRect };
-            await LoadCachedModelDataAsync(modelPath, changed);
             TriggerDerivedSave();
 
             // What was edited on the other device goes into the repo's files of a shared model
@@ -1324,10 +1341,19 @@ class ModelService : IModelService, IDisposable
         isParsedClean = model.ParseProblems.Count == 0 && (isAllParsed || isParsedClean);
     }
 
-    async Task<ModelInfo> LoadCachedModelDataAsync(string path, ModelDto modelDto)
+    async Task<ModelInfo> LoadCachedModelDataAsync(string path, ModelDto modelDto) =>
+        (await LoadCachedModelDataAsync(path, _ => modelDto))!;
+
+    // made: the model to load, made from the open one while nothing else can change it, or
+    // null to leave the open one (the answer is then null).
+    async Task<ModelInfo?> LoadCachedModelDataAsync(string path, Func<IModel, ModelDto?> made)
     {
+        ModelDto modelDto;
         using (var model = modelMgr.UseModel())
         {
+            if (made(model) is not ModelDto dto)
+                return null;
+            modelDto = dto;
             model.Clear();
             model.SetFromDto(path, modelDto);
         }

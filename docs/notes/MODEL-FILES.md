@@ -210,5 +210,8 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   against one `FakeCloud`; `BlobCloudModelStoreTests` run the ETag conditions on Azurite.
 - Not tried on two real devices from a cloud session: Michael checks VS Code and the browser
   app (or the iPad) on the same account.
-- Old app versions do not read the user's part and still push whole documents with their
-  conflict dialog; no migration (not asked for).
+- A cloud copy from before this change has no user's part: the first device that syncs
+  reads it from the copy's snapshot. Old app versions do not read the user's part and still
+  push whole documents with their conflict dialog, and this version syncs nothing with a
+  service that lacks the user's part (it says so). **A preview's extension uses the
+  production service, so it does not sync until the release** that brings the service.

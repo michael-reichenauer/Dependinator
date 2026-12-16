@@ -407,31 +407,43 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         if (modelService.GetCurrentModelDto() is not ModelDto model || modelMgr.ModelPath != modelPath)
             return Result.Ok;
 
+        // A parse is filling the model: what is there now is part of it, which is no
+        // snapshot, and its texts lack what the nodes still to come say. The next check syncs.
+        if (modelService.IsBeingParsed)
+            return Result.Ok;
+
         CloudModelMetadata? cloud = GetCurrentCloudModel(cloudModels, modelPath);
         CloudSyncMark? mark = OwnMark(model.CloudSync);
         ModelFiles ours = ModelFiles.Of(model, FilesOf(mark));
         bool isParsedHere = modelService.IsParsedHere(modelPath);
 
-        // The snapshot
-        string snapshotHash = mark?.SnapshotHash ?? "";
-        ModelDto? pulledSnapshot = null;
-        if (cloud is null || isParsedHere)
+        // The cloud's user's part, asked for before anything is sent: a cloud service from
+        // before the two parts does not have it, and this app's snapshots are not what the
+        // apps that use that service expect.
+        CloudUserPart theirs;
+        if (mark is not null && cloud?.UserPartVersion == mark.UserPartVersion)
+            theirs = new CloudUserPart(cloud.ModelKey, mark.UserPartVersion, mark.Rules, mark.Layout);
+        else
         {
-            string structureHash = CloudModelSerializer.GetStructureHash(model);
-            if (cloud is null || (structureHash != snapshotHash && structureHash != cloud.ContentHash))
-            {
-                var pushResult = await cloudSyncService.PushAsync(modelPath, model);
-                if (pushResult is not CloudModelMetadata pushed)
-                    return pushResult.Error;
-                Log.Info("Sent the snapshot", modelPath);
-                // A model the cloud did not have can still have a user's part there (left
-                // by a version that did not delete it with the model): the merge below finds it.
-                cloud = pushed with { UserPartVersion = cloud?.UserPartVersion };
-                UpsertCloudModel(cloud);
-            }
-            snapshotHash = structureHash;
+            var theirsResult = await cloudSyncService.PullUserPartAsync(modelPath);
+            if (theirsResult is NotFoundError)
+                return new Error(
+                    "The device sync service is older than this app and cannot sync with it yet. "
+                        + "Nothing is synced until the service is updated."
+                );
+            if (theirsResult is not CloudUserPart pulledPart)
+                return theirsResult.Error;
+            theirs = pulledPart;
         }
-        else if (cloud.ContentHash != snapshotHash)
+
+        // The cloud's snapshot is taken by a device that does not parse the model. A cloud
+        // copy without a user's part (made before the two parts) has it in its snapshot, which
+        // is then read for it by every device, before a snapshot of this one replaces it.
+        string snapshotHash = mark?.SnapshotHash ?? "";
+        bool isSnapshotToTake = cloud is not null && !isParsedHere && cloud.ContentHash != snapshotHash;
+        ModelDto? pulledSnapshot = null;
+        ModelFiles? theirFiles = theirs.Exists ? FilesOf(theirs) : null;
+        if (cloud is not null && (isSnapshotToTake || !theirs.Exists))
         {
             Result<PulledModel> pullResult = await cloudSyncService.PullAsync(modelPath);
             if (pullResult is NotFoundError)
@@ -442,23 +454,32 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             }
             if (pullResult is not PulledModel pulled)
                 return pullResult.Error;
-            Log.Info("Took the snapshot", modelPath);
-            (pulledSnapshot, snapshotHash) = (pulled.Model, pulled.ContentHash);
+            theirFiles ??= ModelFiles.Of(pulled.Model);
+            if (isSnapshotToTake)
+            {
+                Log.Info("Took the snapshot", modelPath);
+                (pulledSnapshot, snapshotHash) = (pulled.Model, pulled.ContentHash);
+            }
         }
 
-        // The user's part
-        CloudUserPart theirs;
-        if (mark is not null && cloud.UserPartVersion == mark.UserPartVersion)
-            theirs = new CloudUserPart(cloud.ModelKey, mark.UserPartVersion, mark.Rules, mark.Layout);
-        else
+        if (cloud is null || isParsedHere)
         {
-            var theirsResult = await cloudSyncService.PullUserPartAsync(modelPath);
-            if (theirsResult is not CloudUserPart pulledPart)
-                return theirsResult.Error;
-            theirs = pulledPart;
+            string structureHash = CloudModelSerializer.GetStructureHash(model);
+            if (cloud is null || (structureHash != snapshotHash && structureHash != cloud.ContentHash))
+            {
+                var pushResult = await cloudSyncService.PushAsync(modelPath, model);
+                if (pushResult is not CloudModelMetadata pushed)
+                    return pushResult.Error;
+                Log.Info("Sent the snapshot", modelPath);
+                // A model the cloud did not have can still have a user's part there (left
+                // by a version that did not delete it with the model): the merge below has it.
+                cloud = pushed with { UserPartVersion = cloud?.UserPartVersion };
+                UpsertCloudModel(cloud);
+            }
+            snapshotHash = structureHash;
         }
 
-        ModelFiles merged = Merge(mark, ours, theirs);
+        ModelFiles merged = Merge(mark, ours, theirFiles);
         for (int attempt = 1; !theirs.Exists || merged != FilesOf(theirs); attempt++)
         {
             var pushResult = await cloudSyncService.PushUserPartAsync(modelPath, theirs.Version, merged);
@@ -474,7 +495,7 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             // Another device stored its own in between: merged with that, and sent again
             if (attempt == MaxUserPartAttempts)
                 return Result.Ok;
-            merged = Merge(mark, ours, theirs);
+            merged = Merge(mark, ours, FilesOf(theirs));
         }
         UpsertCloudModel(cloud with { UserPartVersion = theirs.Version });
 
@@ -508,11 +529,10 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
     // common (the mark), what the model says now and what the cloud says now. Without a mark
     // the device meets the cloud's part for the first time (a new device, a model parsed anew):
     // a thing is as the cloud has it, and what only the model has is added.
-    static ModelFiles Merge(CloudSyncMark? mark, ModelFiles ours, CloudUserPart theirs)
+    static ModelFiles Merge(CloudSyncMark? mark, ModelFiles ours, ModelFiles? theirFiles)
     {
-        if (!theirs.Exists)
+        if (theirFiles is null)
             return ours;
-        ModelFiles theirFiles = FilesOf(theirs);
         if (mark is null)
             return theirFiles.MergedWith(null, ours);
 

@@ -536,6 +536,24 @@ there is no conflict any more. The lessons of that design that still hold are ke
   writes, and its wait for the lock has a time limit: a static lock was never released once a
   page closed during an update, and no circuit of the server host started any more (every
   e2e test failed at "app ready").
+- **Found in review, each a way to lose or repeat work:**
+  - What the user draws (notes, zones, drawn nodes and links: `IsManual`) is not in the
+    structure hash. Counted there, a note added in the browser app came back as a new
+    snapshot from VS Code and reloaded the browser's model for its own edit.
+  - The user's part is asked for before anything is sent. A service from before the two
+    parts answers 404 (`NotFoundError`), and the sync then stops with an error: a preview of
+    the extension uses the production service, whose apps expect whole documents.
+  - A cloud copy made before the two parts has no user's part: its snapshot is read for it
+    (`ModelFiles.Of(pulled.Model)`) by every device, also one that then sends its own
+    snapshot over it. Without that a stale saved model in the browser app became the cloud's
+    rules and layout at the first sync after the update.
+  - No sync while a parse fills the model (`IModelService.IsBeingParsed`): a half-filled
+    model was sent as the snapshot, and the cloud's lines for the nodes still to come could
+    be marked as synced and then look removed here.
+  - `ChangeCurrentModelAsync` reads, changes and loads under one model lock: in the server
+    host an edit made between the read and the load was replaced without a trace.
+  - A model made from another model's saved one (`SlnxMigration`) leaves the mark behind:
+    it is of the other model's cloud copy.
 - Deleting the cloud model removes both blobs and the model's mark. A cloud model that is
   gone (deleted from another device) is made again from this device's model.
 - Known and left:
@@ -546,9 +564,11 @@ there is no conflict any more. The lessons of that design that still hold are ke
     lines, which stay straight until routed again.
   - A device that only shows a model never sends a snapshot of one the cloud has: what the
     user draws there (nodes, notes, zones, links) travels in the layout text.
-  - An app version from before this change does not read the user's part: it pushes whole
-    documents and shows its conflict dialog against the new copies. No migration was built
-    (backward compatibility was not asked for); every device should be on the new version.
+  - An app version from before this change does not read the user's part: against a new
+    service it pushes whole documents and shows its conflict dialog against the new copies.
+    The other way round (a new app, an old service) nothing is synced. So the service and
+    every app change together, at a release; a preview's extension does not sync against
+    production until then.
   - Not built: the branch and commit of a snapshot, and the question in VS Code when edits
     arrive that were made on another branch.
 
