@@ -171,6 +171,42 @@ public class ModelSharingTests
         Assert.Empty(reloads);
     }
 
+    // A refresh gave a moved node what the user had set on the old one (RenameGuess): the
+    // files say it under the new name from then on, like an edit
+    [Fact]
+    public async Task SyncAsync_ShouldWriteWhatARefreshCarriedOver()
+    {
+        await ShareAsync();
+
+        model = WithAlias(model, "App.UI", "The screens");
+        sharing.MarkCarried();
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Equal(1, writeCount);
+        Assert.Empty(reloads);
+    }
+
+    // A pull or a branch switch brings the moved code and the files together: what the
+    // files say about the new node is the team's, and the guess gives way
+    [Fact]
+    public async Task SyncAsync_ShouldTakeTheFiles_WhenTheyChangedWithTheCodeARefreshCarriedOverFor()
+    {
+        await ShareAsync();
+
+        Pull(m => WithAlias(m, "App.UI", "The team's name"));
+        model = WithAlias(model, "App.UI", "A guess");
+        sharing.MarkCarried();
+        await SyncAsync(parsedClean: true);
+
+        Assert.Equal(0, writeCount);
+        Assert.Equal("The team's name", model.Nodes.Single(n => n.Name == "App.UI").Alias);
+
+        // And it is no edit that waits for the next sync
+        await SyncAsync();
+        Assert.Equal(0, writeCount);
+    }
+
     // A parse, a layout the app made: the files change only for what the user did
     [Fact]
     public async Task SyncAsync_ShouldNotWrite_WhenTheUserEditedNothing()

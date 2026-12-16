@@ -594,6 +594,11 @@ class ModelService : IModelService, IDisposable
             // update is all of that model
             if (model.Path != path)
                 return Result.Ok;
+            // Code that was moved or renamed keeps what the user set on it. For a shared
+            // diagram that is a change of its files, written like an edit unless the files
+            // changed with the code (ModelSharing.MarkCarried).
+            if (RenameGuess.CarryOver(model) > 0)
+                sharing.MarkCarried();
             modelStructureService.ClearNotUpdated(model);
             PassThroughService.UpdatePassThroughFlags(model);
         }

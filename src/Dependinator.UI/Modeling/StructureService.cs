@@ -43,6 +43,7 @@ class StructureService(ILineService linesService) : IStructureService
 
             node.Update(parsedNode);
             node.UpdateStamp = model.UpdateStamp;
+            node.AddedStamp = model.UpdateStamp;
 
             model.TryAddNode(node);
             parent.AddChild(node);
