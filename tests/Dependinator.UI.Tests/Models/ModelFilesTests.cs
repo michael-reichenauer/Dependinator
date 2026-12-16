@@ -364,6 +364,57 @@ public class ModelFilesTests
     }
 
     [Fact]
+    public void Of_ShouldKeepWhatANewerVersionWrote_WhenThisVersionHasNothingToSayOnTheLine()
+    {
+        var previous = new ModelFiles(
+            "",
+            """
+            {"in":"App.UI","nodes":{"App.UI.View":[1,2,3,4]},"grid":40}
+            {"node":"App.Shared","alias":"Cleared since","pinned":true}
+            {"node":"App.OldNote","drawn":"note","parent":"App","type":"None","pinned":true}
+            {"line":["App.Core","App.UI"],"inherits":true,"label":"Cleared since","weight":2}
+            """
+        );
+
+        var layout = ModelFiles.Of(Edited(), previous, keepMissing: false).Layout;
+
+        Assert.Contains("""{"in":"App.UI","grid":40}""", layout);
+        Assert.Contains("""{"node":"App.Shared","pinned":true}""", layout);
+        Assert.Contains("""{"line":["App.Core","App.UI"],"inherits":true,"weight":2}""", layout);
+        Assert.DoesNotContain("App.OldNote", layout); // A drawn node the user removed
+        Assert.Equal(layout, ModelFiles.Of(Edited(), new ModelFiles("", layout), keepMissing: false).Layout);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldKeepAutomaticBends_WhenTheTextIsOfTheModelItself()
+    {
+        var edited = Edited();
+        var model = edited with
+        {
+            // A place the layout made to a fraction, written as a whole number
+            Nodes =
+            [
+                .. edited.Nodes.Select(n =>
+                    n.Name == "App.Core" ? n with { Boundary = new Rect(120.4, 40, 200, 99.6) } : n
+                ),
+            ],
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.Core", "App.Shared").Value,
+                    SegmentPoints = [new Pos(1, 2)],
+                    IsSegmentsUserSet = false,
+                },
+            ],
+        };
+
+        var applied = ModelFiles.Of(model).ApplyTo(model);
+
+        Assert.Equal([new Pos(1, 2)], Assert.Single(applied.Lines).SegmentPoints);
+    }
+
+    [Fact]
     public void Of_ShouldNameALineOfASavedModelAsTheOldTextDoes()
     {
         // A saved model has only the id of a routed line without a label

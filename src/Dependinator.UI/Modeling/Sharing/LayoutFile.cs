@@ -151,6 +151,21 @@ static class LayoutFile
             }
         }
 
+        // A line with nothing of this version's to say is still written for what a newer
+        // version said on it, while its nodes are there
+        foreach (var (subject, json) in old.Lines)
+        {
+            if (lines.ContainsKey(subject) || IsOfMissingNode(subject, json, names))
+                continue;
+            if (subject.Order is not (InOrder or NodeOrder or LineOrder) || json.ContainsKey("drawn"))
+                continue;
+            if (json.Any(p => !KnownProperties.Contains(p.Key)))
+                lines[subject] = new JsonObject(
+                    json.Where(p => IdentityProperties.Contains(p.Key) || !KnownProperties.Contains(p.Key))
+                        .Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))
+                );
+        }
+
         return LineFile.Write(FileKind, lines, old, KnownProperties);
     }
 
@@ -282,7 +297,8 @@ static class LayoutFile
                 if (places?[child.Name].Numbers() is { Count: 4 } place)
                 {
                     var boundary = new Rect(place[0], place[1], place[2], place[3]);
-                    if (child.Boundary != boundary)
+                    // The text has whole numbers: a place the layout made to a fraction is the same place
+                    if (child.Boundary is not { } was || ToJson(was).Numbers()!.SequenceEqual(place) is false)
                         arrangedAnew.Add(name);
                     nodes[child.Name] = nodes[child.Name] with { Boundary = boundary };
                 }
@@ -478,6 +494,9 @@ static class LayoutFile
         Link,
         "config",
     ];
+
+    // The properties that say what a line is about.
+    static readonly HashSet<string> IdentityProperties = [In, Node, Line, "inherits"];
 
     static string Name(JsonObject json, string property) =>
         json.Text(property) ?? throw new FormatException($"'{property}' needs a name");
