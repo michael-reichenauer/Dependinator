@@ -284,7 +284,11 @@ class ModelService : IModelService, IDisposable
         }
     }
 
-    public bool IsBeingParsed => refreshGate.CurrentCount == 0 || !firstParse.End.IsCompleted;
+    // The first parse of a model the user left goes on for as long as it takes: it is not
+    // of the open model.
+    public bool IsBeingParsed =>
+        refreshGate.CurrentCount == 0
+        || (firstParse is var parse && parse.Path == modelMgr.ModelPath && !parse.End.IsCompleted);
 
     public bool IsParsedHere(string path) => !ModelPaths.IsDesignModel(path) && modelListService.IsLocalPath(path);
 

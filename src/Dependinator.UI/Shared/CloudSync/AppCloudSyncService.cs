@@ -462,23 +462,10 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             }
         }
 
-        if (cloud is null || isParsedHere)
-        {
-            string structureHash = CloudModelSerializer.GetStructureHash(model);
-            if (cloud is null || (structureHash != snapshotHash && structureHash != cloud.ContentHash))
-            {
-                var pushResult = await cloudSyncService.PushAsync(modelPath, model);
-                if (pushResult is not CloudModelMetadata pushed)
-                    return pushResult.Error;
-                Log.Info("Sent the snapshot", modelPath);
-                // A model the cloud did not have can still have a user's part there (left
-                // by a version that did not delete it with the model): the merge below has it.
-                cloud = pushed with { UserPartVersion = cloud?.UserPartVersion };
-                UpsertCloudModel(cloud);
-            }
-            snapshotHash = structureHash;
-        }
-
+        // The user's part is stored before a snapshot of this device is: a cloud copy with a
+        // snapshot and no user's part is one made before the two parts, whose snapshot is
+        // read for it (above). Sent the other way round, a sync that failed between the two
+        // left this device's own snapshot to be read as the cloud's side the next time.
         ModelFiles merged = Merge(mark, ours, theirFiles);
         for (int attempt = 1; !theirs.Exists || merged != FilesOf(theirs); attempt++)
         {
@@ -492,12 +479,38 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
                 break;
             }
 
-            // Another device stored its own in between: merged with that, and sent again
+            // Another device stored its own in between: merged with that, and sent again.
+            // A part that is gone (the cloud's model was deleted) is not one that says nothing.
             if (attempt == MaxUserPartAttempts)
                 return Result.Ok;
-            merged = Merge(mark, ours, FilesOf(theirs));
+            merged = Merge(mark, ours, theirs.Exists ? FilesOf(theirs) : null);
         }
-        UpsertCloudModel(cloud with { UserPartVersion = theirs.Version });
+        if (cloud is not null)
+        {
+            cloud = cloud with { UserPartVersion = theirs.Version };
+            UpsertCloudModel(cloud);
+        }
+
+        // A snapshot that could not be sent is sent by the next sync: the user's part is
+        // stored by now, which the mark says either way.
+        Error? snapshotError = null;
+        if (cloud is null || isParsedHere)
+        {
+            string structureHash = CloudModelSerializer.GetStructureHash(model);
+            if (cloud is not null && (structureHash == snapshotHash || structureHash == cloud.ContentHash))
+                snapshotHash = structureHash;
+            else if (
+                await cloudSyncService.PushAsync(modelPath, model) is var pushResult
+                && pushResult is CloudModelMetadata pushed
+            )
+            {
+                Log.Info("Sent the snapshot", modelPath);
+                UpsertCloudModel(pushed with { UserPartVersion = theirs.Version });
+                snapshotHash = structureHash;
+            }
+            else
+                snapshotError = pushResult.Error;
+        }
 
         // The model
         CloudSyncMark newMark = new(Account, snapshotHash, theirs.Version, merged.Rules, merged.Layout);
@@ -506,7 +519,7 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             // The model says what the merged part says already. An edit made since is a
             // change from this mark for the next sync.
             modelService.SetCloudSync(modelPath, newMark);
-            return Result.Ok;
+            return snapshotError ?? Result.Ok;
         }
 
         var changeResult = await modelService.ChangeCurrentModelAsync(modelPath, current =>
@@ -522,7 +535,7 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             return changeResult.Error;
         if (isChanged && !isDisposed)
             BackgroundSyncInfo?.Invoke("Updated this model with changes from another device.");
-        return Result.Ok;
+        return snapshotError ?? Result.Ok;
     }
 
     // The user's part after a sync, of three: what this device and the cloud last had in

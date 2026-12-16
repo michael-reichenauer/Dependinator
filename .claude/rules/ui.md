@@ -554,6 +554,17 @@ there is no conflict any more. The lessons of that design that still hold are ke
     host an edit made between the read and the load was replaced without a trace.
   - A model made from another model's saved one (`SlnxMigration`) leaves the mark behind:
     it is of the other model's cloud copy.
+  - The user's part is stored before this device's snapshot is sent, and the mark is set
+    even when the snapshot then fails: a cloud copy with a snapshot and no user's part
+    reads as one from before the two parts, so a sync that failed between the two (the
+    other way round) had this device's own older snapshot merged as the cloud's side.
+  - A part that does not exist is never merged as an empty one (the cloud's model deleted
+    while a part was on its way): empty means "everything was removed".
+  - `IsBeingParsed` counts the first parse only of the open model: the one of a model the
+    user left can run for minutes.
+  - A model that was read has its lines by id alone (`LineDto.Ends` is not saved), so its
+    layout text had no bends. `LayoutFile.AddEndsOfReadLines` finds the ends of the bent
+    lines among the pairs the links run between.
 - Deleting the cloud model removes both blobs and the model's mark. A cloud model that is
   gone (deleted from another device) is made again from this device's model.
 - Known and left:

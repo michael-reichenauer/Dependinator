@@ -299,6 +299,50 @@ public class AppCloudSyncServiceTests
         Assert.Equal(1, cloud.SnapshotPushes);
     }
 
+    // The cloud's model is deleted on another device while this one sends its part: a part
+    // that is gone says nothing, which is not that everything was removed
+    [Fact]
+    public async Task Sync_ShouldKeepTheUsersPart_WhenTheCloudModelIsDeletedMeanwhile()
+    {
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        device.SetAlias(Api, "The API");
+        cloud.OnUserPartPush = () =>
+        {
+            cloud.Delete();
+            cloud.OnUserPartPush = null;
+            return Task.CompletedTask;
+        };
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Contains("The API", cloud.UserPart.Layout);
+    }
+
+    // A sync that stored the user's part and could not send the snapshot: the edits made
+    // until the next one are edits, not differences from a cloud copy to give way to
+    [Fact]
+    public async Task Sync_ShouldKeepLaterEdits_WhenTheSnapshotCouldNotBeSent()
+    {
+        FakeCloud cloud = new() { PushError = new Error("Push failed.") };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+        AssertError(await device.Sut.SyncNowAsync());
+
+        device.SetAlias(Core, "Renamed since");
+        cloud.PushError = null;
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal("Renamed since", device.AliasOf(Core));
+        Assert.Contains("Renamed since", cloud.UserPart!.Layout);
+        Assert.NotNull(cloud.Snapshot);
+        Assert.Equal(0, device.ModelChanges);
+    }
+
     // Signed in with another account, the model's mark is of another cloud copy: merged from
     // it, all that copy had and this account's copy has not would be removed here
     [Fact]

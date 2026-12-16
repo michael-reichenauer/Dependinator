@@ -52,6 +52,7 @@ static class LayoutFile
     {
         var old = LineFile.Read(previous, SubjectOf);
         var oldEnds = EndsById(old);
+        AddEndsOfReadLines(model, oldEnds);
         var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
         var childrenOf = ChildrenOf(model.Nodes);
 
@@ -563,6 +564,66 @@ static class LayoutFile
         return line.LineId == LineId.From(source, target).Value ? (source, target, false)
             : line.LineId == LineId.FromInheritance(source, target).Value ? (source, target, true)
             : null;
+    }
+
+    // The ends of the lines the user bent in a model that was read (a saved model, a cloud
+    // copy from before the user's part was kept apart): such a line has only its id, a hash
+    // of its ends. A line runs between ancestors of a link's ends: two children of the
+    // container that holds both, or a node and its parent on the way there, so the ids of
+    // those pairs are made until every such line is found.
+    static void AddEndsOfReadLines(
+        ModelDto model,
+        Dictionary<string, (string Source, string Target, bool IsInheritance)> ends
+    )
+    {
+        var unknown = model
+            .Lines.Where(l => IsUserRouted(l) && l.Ends is null && l.Source is null && !ends.ContainsKey(l.LineId))
+            .Select(l => l.LineId)
+            .ToHashSet(StringComparer.Ordinal);
+        if (unknown.Count == 0)
+            return;
+
+        Dictionary<string, string> parentOf = new(StringComparer.Ordinal);
+        foreach (var node in model.Nodes)
+            parentOf[node.Name] = node.ParentName;
+
+        List<string> Path(string name)
+        {
+            List<string> path = [];
+            for (var n = name; n != "" && parentOf.ContainsKey(n) && path.Count < 100; n = parentOf[n])
+                path.Add(n);
+            path.Reverse(); // From the root down
+            return path;
+        }
+
+        HashSet<(string, string)> tried = [];
+        void Try(string source, string target)
+        {
+            if (unknown.Count == 0 || !tried.Add((source, target)))
+                return;
+            var (id, inheritId) = (LineId.From(source, target).Value, LineId.FromInheritance(source, target).Value);
+            if (unknown.Remove(id))
+                ends[id] = (source, target, false);
+            if (unknown.Remove(inheritId))
+                ends[inheritId] = (source, target, true);
+        }
+
+        foreach (var link in model.Links)
+        {
+            if (unknown.Count == 0)
+                return;
+            var (source, target) = (Path(link.SourceName), Path(link.TargetName));
+            int common = 0;
+            while (common < source.Count && common < target.Count && source[common] == target[common])
+                common++;
+            if (common < source.Count && common < target.Count)
+                Try(source[common], target[common]);
+            // From the source up to the container of both, and from there down to the target
+            for (int i = source.Count - 1; i >= Math.Max(common, 1); i--)
+                Try(source[i], source[i - 1]);
+            for (int i = Math.Max(common, 1); i < target.Count; i++)
+                Try(target[i - 1], target[i]);
+        }
     }
 
     static Dictionary<string, (string Source, string Target, bool IsInheritance)> EndsById(FileLines old)

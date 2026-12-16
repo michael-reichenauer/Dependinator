@@ -36,8 +36,12 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
 
     public bool IsAvailable => true;
 
-    public void StoreSnapshotOnly(ModelDto model) =>
-        Snapshot = new PulledModel(model, CloudModelSerializer.GetStructureHash(model));
+    // As a version from before the user's part stored a model: read back, like every snapshot
+    public void StoreSnapshotOnly(ModelDto model)
+    {
+        CloudModelDocument document = CloudModelSerializer.CreateDocument(ModelPath, model);
+        Snapshot = new PulledModel(AssertOk(CloudModelSerializer.ReadModel(document)), document.ContentHash);
+    }
 
     public Task<Result<CloudAuthState>> LoginAsync() => GetAuthStateAsync();
 
@@ -75,7 +79,7 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
     {
         if (DeleteError is { } error)
             return Task.FromResult<Result>(error);
-        (Snapshot, UserPart) = (null, null);
+        Delete();
         return Task.FromResult(Result.Ok);
     }
 
@@ -104,6 +108,8 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
         UserPart = new CloudUserPart(Key, $"version {++versions}", files.Rules, files.Layout);
         return new CloudUserPartResult(true, UserPart);
     }
+
+    public void Delete() => (Snapshot, UserPart) = (null, null);
 
     string Key => CloudModelPath.CreateKey(ModelPath);
 
