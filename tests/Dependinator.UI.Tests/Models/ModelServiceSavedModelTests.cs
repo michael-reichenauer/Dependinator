@@ -11,9 +11,8 @@ using ParsedNode = Dependinator.Core.Parsing.Node;
 
 namespace Dependinator.UI.Tests.Models;
 
-// Opening a saved model: it is the model that was saved (the cloud sync compares its content
-// hash, so a load that changes it is a change nobody made), and the parse that follows waits
-// for the cloud sync's check of it.
+// Opening a saved model: it is the model that was saved (a load that changes it is a change
+// nobody made), and what the cloud sync changes in the open model waits for a parse of it.
 public class ModelServiceSavedModelTests
 {
     const string Path = "/repo/App.sln";

@@ -13,7 +13,7 @@ namespace Dependinator.UI.Tests.Shared;
 // a device that parses the model (VS Code) and devices that only show it (the browser app).
 public class AppCloudSyncServiceTests
 {
-    const string ModelPath = "/models/sample.sln";
+    const string ModelPath = FakeCloud.DefaultModelPath;
     const string Core = "App.Core";
     const string Api = "App.Api";
     const string Web = "App.Web";
@@ -566,115 +566,6 @@ public class AppCloudSyncServiceTests
         Assert.Contains("delete failed", error.Message);
         Assert.NotNull(device.Model.CloudSync);
         Assert.Single(device.Sut.CloudModels);
-    }
-
-    // One user's cloud: the snapshot and the user's part of the one model the tests sync
-    sealed class FakeCloud : ICloudSyncService
-    {
-        int versions;
-
-        public CloudUserInfo User { get; init; } = new("user-1", "first@example.com");
-        public PulledModel? Snapshot { get; private set; }
-        public CloudUserPart? UserPart { get; private set; }
-        public int SnapshotPushes;
-        public int SnapshotPulls;
-        public int UserPartPushes;
-        public int UserPartPulls;
-        public int ListCalls;
-        public Error? PushError;
-        public Error? AuthError;
-        public Error? DeleteError;
-
-        // Called when a device has read the user's part, and before one stores its own: what
-        // happens meanwhile on that device or another one
-        public Action? OnUserPartPull;
-        public Func<Task>? OnUserPartPush;
-
-        public bool IsAvailable => true;
-
-        public void StoreSnapshotOnly(ModelDto model) =>
-            Snapshot = new PulledModel(model, CloudModelSerializer.GetStructureHash(model));
-
-        public Task<Result<CloudAuthState>> LoginAsync() => GetAuthStateAsync();
-
-        public Task<Result<CloudAuthState>> LogoutAsync() =>
-            Task.FromResult<Result<CloudAuthState>>(new CloudAuthState(true, false, null));
-
-        public Task<Result<CloudAuthState>> GetAuthStateAsync() =>
-            Task.FromResult<Result<CloudAuthState>>(
-                AuthError is { } error ? error : new CloudAuthState(true, true, User)
-            );
-
-        public Task<Result<CloudModelList>> ListAsync()
-        {
-            ListCalls++;
-            CloudModelMetadata[] models = Snapshot is null ? [] : [Metadata()];
-            return Task.FromResult<Result<CloudModelList>>(new CloudModelList(models));
-        }
-
-        public Task<Result<CloudModelMetadata>> PushAsync(string modelPath, ModelDto modelDto)
-        {
-            SnapshotPushes++;
-            if (PushError is { } error)
-                return Task.FromResult<Result<CloudModelMetadata>>(error);
-
-            CloudModelDocument document = CloudModelSerializer.CreateDocument(modelPath, modelDto);
-            Snapshot = new PulledModel(AssertOk(CloudModelSerializer.ReadModel(document)), document.ContentHash);
-            return Task.FromResult<Result<CloudModelMetadata>>(Metadata() with { UserPartVersion = null });
-        }
-
-        public Task<Result<PulledModel>> PullAsync(string modelPath)
-        {
-            SnapshotPulls++;
-            return Task.FromResult<Result<PulledModel>>(Snapshot is null ? new NotFoundError("No model") : Snapshot);
-        }
-
-        public Task<Result> DeleteAsync(string modelPath)
-        {
-            if (DeleteError is { } error)
-                return Task.FromResult<Result>(error);
-            (Snapshot, UserPart) = (null, null);
-            return Task.FromResult(Result.Ok);
-        }
-
-        public Task<Result<CloudUserPart>> PullUserPartAsync(string modelPath)
-        {
-            UserPartPulls++;
-            CloudUserPart part = UserPart ?? new CloudUserPart(Key, CloudUserPart.NoVersion, "", "");
-            OnUserPartPull?.Invoke();
-            return Task.FromResult<Result<CloudUserPart>>(part);
-        }
-
-        public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
-            string modelPath,
-            string baseVersion,
-            ModelFiles files
-        )
-        {
-            if (OnUserPartPush is { } onPush)
-                await onPush();
-            if ((UserPart?.Version ?? CloudUserPart.NoVersion) != baseVersion)
-                return new CloudUserPartResult(
-                    false,
-                    UserPart ?? new CloudUserPart(Key, CloudUserPart.NoVersion, "", "")
-                );
-
-            UserPartPushes++;
-            UserPart = new CloudUserPart(Key, $"version {++versions}", files.Rules, files.Layout);
-            return new CloudUserPartResult(true, UserPart);
-        }
-
-        static string Key => CloudModelPath.CreateKey(ModelPath);
-
-        CloudModelMetadata Metadata() =>
-            new(
-                Key,
-                CloudModelPath.Normalize(ModelPath),
-                new DateTimeOffset(2026, 3, 2, 12, 0, 0, TimeSpan.Zero),
-                Snapshot!.ContentHash,
-                10,
-                UserPart?.Version
-            );
     }
 
     // A device with the model open: the model as its saved form, which the test edits and
