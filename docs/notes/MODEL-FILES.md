@@ -305,7 +305,10 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   `RenameGuess.Gone` now ignores drawn children, and after the carry the drawn children of
   each matched old node are moved to the new one (`IStructureService.MoveNode`). They are named in
   `Carried.Drawn`: the shared files say their old container, so the carried write takes
-  them from the model.
+  them from the model. From the review: only after a parse without errors (with errors
+  the container stays for its drawn node as before, since a moved note does not go back
+  when the code compiles again), and a match is dropped when the old container stays
+  anyway, for a drawn node deeper in it that has no match to move to.
 - Review finding not acted on: "Remove These Lines" drops a container's line when all its
   places are of missing nodes. That only resets an arrangement if the model's children had
   places the file did not, and then model and file were not in line before either.
@@ -330,7 +333,12 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   dismissed rules, allowed dependencies and accepted cycles whose nodes are all inside the
   source's root. A rule about an external is not taken (Externals is the workspace
   model's own), and what the workspace model already says about the same nodes stays (a
-  rule it has or has dismissed, a decision about the same cycle). Rules are only added.
+  rule it has or has dismissed, a decision about the same cycle). Rules are only added,
+  also in a shared workspace diagram's files (`Carried.IsRulesAdded`, `WithRulesOf`: a
+  rename's `IsRules` replaces the files' rules by the model's, which would drop the
+  team's rules at a first parse without a saved model). Other sources shown inside the
+  source are left out of all of it (`SourceLayout.Own`): files that say nothing about
+  them would reset them.
 - By itself only when the source is new in the workspace model: later changes of the
   source's files do not flow into the workspace model, which is a diagram of its own
   (following them would replace what the user arranged there). **On request they do**:
@@ -374,8 +382,8 @@ Michael went through the open list on Dec 16.
 - A project moved to another solution is not followed by the rename guess.
 
 **Done on Dec 16** (each described in its section above): a failed read or write of the
-files is reported once per model until a sync works again (`ModelSharing.Report`,
-`failingPath`), not at every try; a branch switch is noticed at once in VS Code; a renamed
+files is reported once per model and error until a sync works again (`ModelSharing.Report`,
+`failing`), not at every try, but again after the user's own choice in the sharing dialog; a branch switch is noticed at once in VS Code; a renamed
 container with a note or zone in it is followed; a source brings its rules into the
 workspace model, and its own diagram again on request.
 

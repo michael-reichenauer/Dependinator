@@ -815,7 +815,7 @@ public class ModelServiceWorkspaceModelTests
             Assert.Equal("Why", m.Rules[0].Reason);
             Assert.Equal("Fine", Assert.Single(m.AcceptedCycles).Reason);
         });
-        sharing.Verify(s => s.MarkCarried(It.Is<RenameGuess.Carried>(c => c.IsRules)));
+        sharing.Verify(s => s.MarkCarried(It.Is<RenameGuess.Carried>(c => c.IsRulesAdded && !c.IsRules)));
     }
 
     // Later changes of a source's own diagram come only when the user asks for them
@@ -854,6 +854,30 @@ public class ModelServiceWorkspaceModelTests
         AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
 
         Assert.Equal("The core", modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
+    }
+
+    // The web project is shown inside the solution (it is in its folder), but it is a source
+    // of its own: the solution's files say nothing about it, which must not reset it
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldLeaveASourceShownInsideAsItIs()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal("App*sln", m.Nodes[NodeId.FromName("web")].Parent.Name);
+            m.Nodes[NodeId.FromName("web.main*ts")].SetAlias("Main");
+        });
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+
+        AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
+
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal("The core", m.Nodes[NodeId.FromName("Core")].Alias);
+            Assert.Equal("Main", m.Nodes[NodeId.FromName("web.main*ts")].Alias);
+        });
     }
 
     [Fact]

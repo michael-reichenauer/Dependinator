@@ -31,13 +31,18 @@ static class RenameGuess
         // files name their old container, which is going, so here the model says where they are
         public IReadOnlyList<string> Drawn { get; init; } = [];
 
+        // Rules that came into the model beside the ones it had (a source's own, brought into
+        // a workspace model): added to what the shared files say, where IsRules replaces it
+        public bool IsRulesAdded { get; init; }
+
         public static readonly Carried None = new([], [], false);
-        public bool IsEmpty => Nodes.Count == 0 && Lines.Count == 0 && !IsRules && Drawn.Count == 0;
+        public bool IsEmpty => Nodes.Count == 0 && Lines.Count == 0 && !IsRules && Drawn.Count == 0 && !IsRulesAdded;
 
         public Carried With(Carried other) =>
             new([.. Nodes, .. other.Nodes], [.. Lines, .. other.Lines], IsRules || other.IsRules)
             {
                 Drawn = [.. Drawn, .. other.Drawn],
+                IsRulesAdded = IsRulesAdded || other.IsRulesAdded,
             };
     }
 
@@ -51,7 +56,12 @@ static class RenameGuess
     {
         names = new Dictionary<string, string>();
         var stamp = model.UpdateStamp;
-        var gone = Gone(model);
+        // What the user drew in a container follows it only after a parse without errors:
+        // code that is gone from a parse with errors may only not compile, and a note that
+        // was moved does not go back when its container is there again. Until then the
+        // container stays for what is drawn in it, as before.
+        var isDrawnFollowing = model.ParseProblems.Count == 0;
+        var gone = Gone(model, isDrawnFollowing);
         if (gone.Count == 0)
             return Carried.None;
         var added = model.Nodes.Values.Where(n => !n.IsManual && !n.IsRoot && n.AddedStamp == stamp).ToList();
@@ -138,6 +148,25 @@ static class RenameGuess
             }
         }
 
+        // A container stays for what the user drew in it when it has no match to move that
+        // to, and so does every container around it: those are not renamed, whatever was
+        // matched to them (the old node would stay beside the new one, both with its look)
+        for (bool isDropped = true; isDropped; )
+        {
+            isDropped = false;
+            foreach (var oldNode in matches.Keys.ToList())
+            {
+                if (!Stays(oldNode))
+                    continue;
+                matches.Remove(oldNode);
+                isDropped = true;
+            }
+        }
+        bool Stays(Node node) =>
+            node.Children.Any(c => c.IsManual ? !matches.ContainsKey(node) : !isGone.Contains(c) || Stays(c));
+        if (matches.Count == 0)
+            return Carried.None;
+
         // What the user set on a new node while the parse was drawn stays: a container
         // arranged by then keeps its arrangement and the places in it
         var arrangedByNow = matches.Values.Where(n => n.IsChildrenLayoutCustomized).ToHashSet();
@@ -194,7 +223,8 @@ static class RenameGuess
     // not got from this parse, at no end of a link that was, and with nothing left in it. A
     // container the parser never names itself (an external namespace) is old by its stamp at
     // every refresh, and stays for as long as something is in it.
-    static List<Node> Gone(IModel model)
+    // isDrawnFollowing: what the user drew in a container does not keep it (see CarryOver).
+    static List<Node> Gone(IModel model, bool isDrawnFollowing)
     {
         var stamp = model.UpdateStamp;
         Dictionary<Node, bool> isGone = [];
@@ -209,7 +239,7 @@ static class RenameGuess
             // drew in it does not count: it keeps the container only while that has no match
             // to move it to (CarryOver).
             bool result = !node.IsManual && !node.IsRoot && node.UpdateStamp != stamp && !isLinked;
-            foreach (var child in node.Children.Where(c => !c.IsManual))
+            foreach (var child in node.Children.Where(c => !(c.IsManual && isDrawnFollowing)))
                 result &= IsGone(child);
             return isGone[node] = result;
         }

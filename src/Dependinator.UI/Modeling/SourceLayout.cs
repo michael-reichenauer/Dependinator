@@ -25,7 +25,7 @@ static class SourceLayout
             return false;
 
         var names = new NameMap(sourceRootName, rootName);
-        var inRoot = root.DescendantsAndSelfPreOrder().Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        var inRoot = Own(model, root).Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
         var sourceNodes = InRoot(sourceModel.Nodes, sourceRootName);
 
         foreach (var dto in sourceNodes)
@@ -57,7 +57,7 @@ static class SourceLayout
         ApplyLines(model, structure, sourceModel, names, inRoot);
         var isRules = ApplyRules(model, sourceModel, names, sourceNames, inRoot);
 
-        var nodes = root.DescendantsAndSelfPreOrder().ToList();
+        var nodes = Own(model, root);
         foreach (var node in nodes)
         {
             MemberCard.RestoreLayoutState(node);
@@ -81,11 +81,7 @@ static class SourceLayout
             return null;
         return model.SerializeToDto() with
         {
-            Nodes =
-            [
-                .. root.DescendantsAndSelfPreOrder()
-                    .Select(n => n == root ? n.ToDto() with { ParentName = "" } : n.ToDto()),
-            ],
+            Nodes = [.. Own(model, root).Select(n => n == root ? n.ToDto() with { ParentName = "" } : n.ToDto())],
         };
     }
 
@@ -111,7 +107,7 @@ static class SourceLayout
     {
         if (!model.Nodes.TryGetValue(NodeId.FromName(rootName), out var root))
             return RenameGuess.Carried.None;
-        var nodes = root.DescendantsAndSelfPreOrder().ToHashSet();
+        var nodes = Own(model, root).ToHashSet();
         return new(
             [.. nodes.Select(n => n.Name)],
             [
@@ -123,6 +119,25 @@ static class SourceLayout
             ],
             false
         );
+    }
+
+    // The source's root and what is in it, parents before children, without the other
+    // sources that are shown inside it (SourceNesting): those are diagrams of their own.
+    static IReadOnlyList<Node> Own(IModel model, Node root)
+    {
+        var otherRoots = model
+            .WorkspaceSources.Select(s => s.RootName)
+            .Where(name => name is not null && name != root.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        List<Node> own = [];
+        var pending = new Stack<Node>([root]);
+        while (pending.TryPop(out var node))
+        {
+            own.Add(node);
+            foreach (var child in node.Children.Where(c => !otherRoots.Contains(c.Name)).Reverse())
+                pending.Push(child);
+        }
+        return own;
     }
 
     // The root of the source in its own model: a node of the top level, named as in the

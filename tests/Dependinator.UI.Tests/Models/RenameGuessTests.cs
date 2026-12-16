@@ -394,18 +394,7 @@ public class RenameGuessTests
         using var model = new ModelMgr(new StateMgr()).UseModel();
         Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"));
         NodeOf(model, "App.Core").SetAlias("Core");
-        structure.SetNodeDto(
-            model,
-            new()
-            {
-                Name = "note-1",
-                ParentName = "App.Core",
-                Type = "None",
-                IsManual = true,
-                IsNote = true,
-                Boundary = new Rect(5, 5, 80, 40),
-            }
-        );
+        AddNote(model, "note-1", "App.Core");
 
         Parse(model, Namespace("App"), Namespace("App.Kernel"), Type("App.Kernel.Parser"));
 
@@ -415,6 +404,63 @@ public class RenameGuessTests
         Assert.Equal("Core", NodeOf(model, "App.Kernel").Alias);
         Assert.DoesNotContain(NodeId.FromName("App.Core"), model.Nodes.Keys);
     }
+
+    // Code that is gone from a parse with errors may only not compile: the note stays where
+    // it is, with its container, which is then no renamed one
+    [Fact]
+    public void CarryOver_ShouldNotMoveWhatTheUserDrew_AfterAParseWithErrors()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"));
+        NodeOf(model, "App.Core").SetAlias("Core");
+        AddNote(model, "note-1", "App.Core");
+
+        model.SetParseProblems([new("1 error", 1)]);
+        Parse(model, Namespace("App"), Namespace("App.Kernel"), Type("App.Kernel.Parser"));
+
+        Assert.Empty(last.Drawn);
+        Assert.Equal("App.Core", NodeOf(model, "note-1").Parent.Name);
+        Assert.Null(NodeOf(model, "App.Kernel").Alias);
+    }
+
+    // A container that stays for a note deeper in it (in a container with no match to move
+    // the note to) is not renamed: it would be there twice, both with its look
+    [Fact]
+    public void CarryOver_ShouldNotRenameAContainer_ThatStaysForADrawnNodeDeeperInIt()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Core"),
+            Type("App.Core.Parser"),
+            Namespace("App.Core.Old"),
+            Type("App.Core.Old.Thing")
+        );
+        NodeOf(model, "App.Core").SetAlias("Core");
+        AddNote(model, "note-1", "App.Core.Old");
+
+        Parse(model, Namespace("App"), Namespace("App.Kernel"), Type("App.Kernel.Parser"));
+
+        Assert.Contains(NodeId.FromName("App.Core"), model.Nodes.Keys);
+        Assert.Equal("App.Core.Old", NodeOf(model, "note-1").Parent.Name);
+        Assert.Null(NodeOf(model, "App.Kernel").Alias);
+        Assert.DoesNotContain("App.Kernel", last.Nodes);
+    }
+
+    void AddNote(IModel model, string name, string parentName) =>
+        structure.SetNodeDto(
+            model,
+            new()
+            {
+                Name = name,
+                ParentName = parentName,
+                Type = "None",
+                IsManual = true,
+                IsNote = true,
+                Boundary = new Rect(5, 5, 80, 40),
+            }
+        );
 
     // What the user set on the new node while the parse was drawn is not replaced
     [Fact]

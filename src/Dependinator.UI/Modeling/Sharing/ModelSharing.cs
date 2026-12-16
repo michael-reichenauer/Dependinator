@@ -150,6 +150,7 @@ class ModelSharing(
     {
         (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, "", false, false);
         carried = null;
+        failing = null;
         SetState(SharingState.Unavailable);
     }
 
@@ -178,7 +179,7 @@ class ModelSharing(
                 Report(path, result.Error);
                 return false;
             }
-            failingPath = null;
+            failing = null;
             return isParseNeeded;
         }
         catch (Exception e)
@@ -330,6 +331,10 @@ class ModelSharing(
                     KindAllowedViolations = model.KindAllowedViolations,
                     AcceptedCycles = model.AcceptedCycles,
                 };
+            }
+            else if (carriedOver.IsRulesAdded)
+            {
+                applied = WithRulesOf(model, applied);
             }
             files = ModelFiles.Of(applied, syncedFiles ?? theirs, keepMissing: true);
             carried = carriedOver; // Stays for the next sync when the write fails or throws
@@ -526,6 +531,7 @@ class ModelSharing(
         await gate.WaitAsync();
         try
         {
+            failing = null; // The user's own step: the sync that follows says how it went
             await SetConfigChoiceAsync(path, choice);
         }
         finally
@@ -540,20 +546,75 @@ class ModelSharing(
 
     bool IsOpen(string path) => modelMgr.ModelPath == path;
 
-    // The model whose sync failed last and was reported: a sync runs at every edit, and one
-    // message says it until a sync works again (a language server that is down, a folder
-    // that cannot be written). The log has every try.
-    string? failingPath;
+    // The model whose sync failed last and was reported, with the error: a sync runs at
+    // every edit, and one message says it until a sync works again (a language server that
+    // is down, a folder that cannot be written). Another error is said, and so is the same
+    // one after something the user did in the sharing dialog (it must not look as if it
+    // worked). The log has every try.
+    (string Path, string Message)? failing;
 
     void Report(string path, Error error)
     {
         Log.Warn($"Failed to sync the shared files of '{path}': {error.AllMessages()}");
-        if (failingPath == path)
+        if (failing == (path, error.Message))
             return;
-        failingPath = path;
+        failing = (path, error.Message);
         applicationEvents.TriggerErrorReported(
             $"The diagram's files in the repo could not be read or written. {error.Message}"
         );
+    }
+
+    // The files' rules, allowed dependencies, accepted cycles and dismissed rules, and the
+    // model's that the files do not have (what the files say about the same nodes stays).
+    static ModelDto WithRulesOf(ModelDto model, ModelDto files)
+    {
+        var rules = Model.RulesOf(files).ToHashSet();
+        var dismissed = Model.DismissedRulesOf(files).ToHashSet();
+        var allowed = Model.AllowedViolationsOf(files);
+        var cycles = Model.AcceptedCyclesOf(files);
+        bool IsNewAllowed(AllowedViolation? a) => a is not null && !allowed.Any(a.IsSameDependency);
+        return files with
+        {
+            Rules = [.. files.Rules, .. model.Rules.Where(r => !rules.Contains(new ArchitectureRule(r.From, r.To)))],
+            KindRules =
+            [
+                .. files.KindRules,
+                .. model.KindRules.Where(r => Model.ToRule(r) is { } rule && !rules.Contains(rule)),
+            ],
+            DismissedRules =
+            [
+                .. files.DismissedRules,
+                .. model.DismissedRules.Where(r =>
+                    !dismissed.Contains(DismissedRule.Of(new ArchitectureRule(r.From, r.To)))
+                ),
+            ],
+            KindDismissedRules =
+            [
+                .. files.KindDismissedRules,
+                .. model.KindDismissedRules.Where(r =>
+                    Model.ToRule(r) is { } rule && !dismissed.Contains(DismissedRule.Of(rule))
+                ),
+            ],
+            AllowedViolations =
+            [
+                .. files.AllowedViolations,
+                .. model.AllowedViolations.Where(a =>
+                    IsNewAllowed(new AllowedViolation(a.From, a.To, a.Source, a.Target, ""))
+                ),
+            ],
+            KindAllowedViolations =
+            [
+                .. files.KindAllowedViolations,
+                .. model.KindAllowedViolations.Where(a => IsNewAllowed(Model.ToAllowed(a))),
+            ],
+            AcceptedCycles =
+            [
+                .. files.AcceptedCycles,
+                .. model.AcceptedCycles.Where(a =>
+                    !cycles.Any(c => c.IsSameCycle(new AcceptedCycle(a.Container, a.Members, "")))
+                ),
+            ],
+        };
     }
 
     record Found(SharedModelFiles Files, SharingChoice Choice);

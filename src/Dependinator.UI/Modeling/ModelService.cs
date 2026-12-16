@@ -901,7 +901,7 @@ class ModelService : IModelService, IDisposable
                         var isRules = SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
                         // For a shared workspace diagram what came along is written to its
                         // files where they say nothing about those nodes (as a carry)
-                        sharing.MarkCarried(SourceLayout.Brought(model, rootName) with { IsRules = isRules });
+                        sharing.MarkCarried(SourceLayout.Brought(model, rootName) with { IsRulesAdded = isRules });
                     }
                     (isUpdatingItems, isNestPending) = (false, false);
                     if (isWorkspace)
