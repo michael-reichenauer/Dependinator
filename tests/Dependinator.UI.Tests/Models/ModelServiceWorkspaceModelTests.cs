@@ -26,6 +26,7 @@ public class ModelServiceWorkspaceModelTests
     readonly Mock<IModelListService> modelListService = new();
     readonly Mock<IParserService> parserService = new();
     readonly Mock<IPersistenceService> persistenceService = new();
+    readonly Mock<Dependinator.UI.Modeling.Sharing.IModelSharing> sharing = new();
     readonly Mock<IApplicationEvents> applicationEvents = new();
     readonly List<SolutionParseOptions> parsedOptions = [];
     bool isParserUnreachable; // The parse fails as a whole
@@ -96,7 +97,7 @@ public class ModelServiceWorkspaceModelTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
+            sharing.Object
         );
 
     [Fact]
@@ -601,6 +602,30 @@ public class ModelServiceWorkspaceModelTests
             Assert.Equal(Rect.None, web.Boundary);
             Assert.True(web.Parent.IsChildrenLayoutRequired);
         });
+    }
+
+    // A teammate shared the solution's diagram in the repo: its files say what it looks like,
+    // also on a device where the solution's own model was never opened
+    [Fact]
+    public async Task LoadAsync_ShouldBringTheLayoutOfASourcesSharedFiles()
+    {
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution)).ReturnsAsync(files);
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        modelMgr.WithModel(m =>
+        {
+            var core = m.Nodes[NodeId.FromName("Core")];
+            Assert.Equal("The core", core.Alias);
+            Assert.True(core.IsChildrenLayoutCustomized);
+            Assert.Equal(Rect.None, m.Nodes[NodeId.FromName("web.main*ts")].Boundary);
+        });
+        // A shared workspace diagram gets what came along written to its own files
+        sharing.Verify(s =>
+            s.MarkCarried(It.Is<RenameGuess.Carried>(c => c.Nodes.Contains("Core") && !c.Nodes.Contains("web")))
+        );
     }
 
     // The solution was migrated to .slnx after the user laid it out as an .sln: the .slnx has no

@@ -67,6 +67,44 @@ static class SourceLayout
         model.BumpStructureVersion();
     }
 
+    // A source as the workspace model has it right after a parse, in the form of the source's
+    // own model: what the source's shared files are applied to when they say what its diagram
+    // looks like (ModelFiles.ApplyTo), for Apply to bring into the workspace model. Null when
+    // the model has no such root.
+    public static ModelDto? Parsed(IModel model, string rootName)
+    {
+        if (!model.Nodes.TryGetValue(NodeId.FromName(rootName), out var root))
+            return null;
+        return model.SerializeToDto() with
+        {
+            Nodes =
+            [
+                .. root.DescendantsAndSelfPreOrder()
+                    .Select(n => n == root ? n.ToDto() with { ParentName = "" } : n.ToDto()),
+            ],
+        };
+    }
+
+    // The nodes in a source's root and the lines between them that the user routed or
+    // labelled: what Apply can have brought in.
+    public static RenameGuess.Carried Brought(IModel model, string rootName)
+    {
+        if (!model.Nodes.TryGetValue(NodeId.FromName(rootName), out var root))
+            return RenameGuess.Carried.None;
+        var nodes = root.DescendantsAndSelfPreOrder().Where(n => n != root).ToHashSet();
+        return new(
+            [.. nodes.Select(n => n.Name)],
+            [
+                .. model
+                    .Lines.Values.Where(l =>
+                        (l.HasLabel || l.IsSegmentsUserSet) && nodes.Contains(l.Source) && nodes.Contains(l.Target)
+                    )
+                    .Select(l => l.Id.Value),
+            ],
+            false
+        );
+    }
+
     // The root of the source in its own model: a node of the top level, named as in the
     // workspace model, or the only one of the source's kind there when the workspace renamed it.
     static string? SourceRootName(ModelDto sourceModel, string rootName)

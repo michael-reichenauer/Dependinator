@@ -878,8 +878,21 @@ class ModelService : IModelService, IDisposable
                     // own layouts are brought in, which are kept).
                     if (!isRefresh)
                         RequireChildrenLayout(model);
-                    foreach (var (rootName, sourceModel) in sourceLayouts)
+                    foreach (var (rootName, savedModel, files) in sourceLayouts)
+                    {
+                        // The source's diagram is as its shared files say, on the code as it
+                        // is now; without files, as its own model was saved here
+                        var sourceModel =
+                            files is null ? savedModel
+                            : SourceLayout.Parsed(model, rootName) is { } parsed ? files.ApplyTo(parsed)
+                            : null;
+                        if (sourceModel is null)
+                            continue;
                         SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
+                        // For a shared workspace diagram what came along is written to its
+                        // files where they say nothing about those nodes (as a carry)
+                        sharing.MarkCarried(SourceLayout.Brought(model, rootName));
+                    }
                     (isUpdatingItems, isNestPending) = (false, false);
                     if (isWorkspace)
                         NestSources(model);
@@ -924,7 +937,9 @@ class ModelService : IModelService, IDisposable
     // that was never opened on its own has none. An .slnx then has its .sln's (SourceLayout
     // maps the root's name), unless the workspace model had the .sln in it (slnInModel): its
     // projects keep their names and so the places the workspace model gave them.
-    async Task<IReadOnlyList<(string RootName, ModelDto Model)>> ReadSourceModelsAsync(
+    // What each source that is new in a workspace model brings: its own saved model, and its
+    // shared files when the repo has them (they go first, see where they are applied).
+    async Task<IReadOnlyList<(string RootName, ModelDto? Model, ModelFiles? Files)>> ReadSourceModelsAsync(
         IReadOnlyList<Parsing.ParsedSource> sources,
         IReadOnlySet<string> slnInModel
     )
@@ -938,11 +953,12 @@ class ModelService : IModelService, IDisposable
                     && SlnxMigration.SlnPath(source.Path) is { } slnPath
                     && await persistenceService.ReadAsync(slnPath) is ModelDto slnModel
                         ? slnModel
-                    : null
+                    : null,
+                    Files: await sharing.ReadSharedAsync(source.Path)
                 )
             )
         );
-        return [.. models.Where(m => m.Model is not null).Select(m => (m.RootName, m.Model!))];
+        return [.. models.Where(m => m.Model is not null || m.Files is not null)];
     }
 
     // The .slnx sources whose .sln the workspace model has in it (a migrated solution)

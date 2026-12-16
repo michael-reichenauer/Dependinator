@@ -73,6 +73,11 @@ interface IModelSharing
     // Whether an edit waits to be written to the files of a shared model
     bool IsWritePending { get; }
 
+    // The files of a model that is not the open one, when the repo has them and the user did
+    // not choose to keep that diagram personal: what its diagram looks like (a source of a
+    // workspace model brings it along). Null when there are none or they cannot be read.
+    Task<ModelFiles?> ReadSharedAsync(string path);
+
     // Reads the files and brings them and the model in line: an edit made here since the last
     // sync is written (merged with what the files got meanwhile), and what the files say that
     // the model does not is given to the model (reloadAsync loads the changed model).
@@ -382,6 +387,24 @@ class ModelSharing(
         finally
         {
             gate.Release();
+        }
+    }
+
+    public async Task<ModelFiles?> ReadSharedAsync(string path)
+    {
+        if (!CanBeShared(path))
+            return null;
+        try
+        {
+            if (await ReadFilesAsync(path) is not Found(var found, var choice))
+                return null;
+            return found.IsShared && choice != SharingChoice.Personal
+                ? new ModelFiles(found.Rules ?? "", found.Layout ?? "")
+                : null;
+        }
+        catch (Exception)
+        {
+            return null; // A lost call to the language server: the source comes without
         }
     }
 

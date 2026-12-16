@@ -173,8 +173,8 @@ Left open:
 - A change of the files that arrives in the middle of a drag reloads the model under it.
 - Lines whose automatic bends were dropped when a container was arranged anew stay straight
   until they are routed again (`LineRoutes`).
-- The workspace model has its own files (`workspace.*`), but does not read the layout files
-  of its sources' own models yet (it still takes their saved models, `SourceLayout`).
+- (Done Dec 16, see "The workspace model and its sources' files" below.) The workspace
+  model has its own files (`workspace.*`) and did not read its sources' files.
 - A failed read or write is reported at every try (a language server that is down, at every edit).
 - An edit in the first moment after a shared model is opened, before its files were read for
   the first time, is replaced by the files.
@@ -305,3 +305,20 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   places the file did not, and then model and file were not in line before either.
 - Not tried in VS Code from a cloud session.
 
+## The workspace model and its sources' files (Dec 16 2026)
+
+- A source that is new in a workspace model brings its own diagram along (`SourceLayout`,
+  `docs/notes/WORKSPACE-MODEL.md`). When the repo has shared files for that source and the
+  user did not keep its diagram personal (`ModelSharing.ReadSharedAsync`), the diagram is
+  what the files say: they are applied to the source as the workspace model just parsed it
+  (`SourceLayout.Parsed`), so it also works where the source's own model was never opened,
+  and for code that is newer than a saved model. Without files the saved model is taken as
+  before. The source's rules are not taken (as before).
+- Only when the source is new in the workspace model, like the saved model: later changes
+  of the source's files do not flow into the workspace model, which is a diagram of its own.
+- Names are the source's own: a root the workspace renamed on a name clash
+  (`WorkspaceItems.Renamed`) gets nothing from files (the saved model route maps names).
+- For a workspace diagram that is itself shared, what came along is marked like a carry
+  (`SourceLayout.Brought`, `ModelSharing.MarkCarried`): written to `workspace.layout` where
+  that file says nothing about those nodes. Before, the next sync applied the files and
+  the brought layout was gone again.
