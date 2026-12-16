@@ -215,15 +215,18 @@ extension (vscode.dev) cannot start the server and therefore cannot parse.
 
 Sync is optional and per user. Users sign in with **Clerk**: in the browser app with Clerk.js on the
 page; in VS Code through a sign-in page the extension serves on a loopback port, after which it
-keeps the token in secret storage. `AppCloudSyncService` in the UI compares the local and the cloud
-copy of the open model by content hash, pushes local edits and pulls newer copies, in the
-background while the user works. In the browser it calls `/api` directly; in VS Code the call goes
+keeps the token in secret storage. `AppCloudSyncService` in the UI keeps the open model and its cloud
+copy in line in the background while the user works. A cloud model is two parts: a snapshot of
+the parsed model, sent by a device that parses it (VS Code) and taken by one that only shows it
+(the browser app), and the user's part (rules and layout as two texts), which goes both ways and
+is merged line by line, so edits on two devices never conflict. In the browser it calls `/api` directly; in VS Code the call goes
 through the tunnel to the language server, which makes the HTTP request with the stored token.
 
-The **API** is five small Functions. Each request's JWT is validated against Clerk's published
+The **API** is seven small Functions. Each request's JWT is validated against Clerk's published
 signing keys and issuer, and the user id in the token decides the folder in Blob Storage the call
 can touch. Models are stored gzipped, with their hash and update time as blob metadata, at most
-10 MB per user. A model's key is its normalized path, so the same model has the same key on every
+10 MB per user; the user's part is a small JSON blob beside the model, stored only when it is
+still the version the device merged with (its ETag). A model's key is its normalized path, so the same model has the same key on every
 device; share links use that key.
 
 Points to discuss: tokens are accepted for 365 days after they were issued instead of until their

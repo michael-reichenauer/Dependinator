@@ -69,6 +69,7 @@ dotnet test tests/Dependinator.Architecture.Tests/Dependinator.Architecture.Test
 ./scripts/e2e -b firefox                               # specific browser (chromium|firefox|webkit)
 ./scripts/e2e -a                                       # all three browsers (before releases)
 ./scripts/e2e -s                                       # also start Azurite + Functions for sync tests
+./scripts/e2e -f SyncTests                             # only the tests whose full name contains the text
 ./scripts/e2e -t                                       # record Playwright traces into ./tests/Dependinator.E2E.Tests/traces
 ./scripts/e2e -r                                       # untraced, then re-run only the failed tests with tracing (CI does this)
 ./scripts/trace [6|path.zip]                           # view a recorded trace (serves viewer on :9322)

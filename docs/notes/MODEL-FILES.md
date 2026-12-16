@@ -94,16 +94,14 @@ the user says so.
   when there is none. A read gives LF line ends whatever the checkout made of them.
 - **Keeping the model and the files the same:** `Modeling/Sharing/ModelSharing.cs`
   (`IModelSharing.SyncAsync`), called by `ModelService` only when no parse is changing the
-  model: after opening a saved model (before the cloud check and the parse; what the files
-  changed is marked as an edit for the cloud sync only after that check, since marked before
-  it a cloud copy with the very same change was a conflict), after each parse
+  model: after opening a saved model (before the parse), after each parse
   (a branch switch changes the code and the files, and a first clone has the files before the
-  model), after a cloud pull replaced the model, half a second after an edit of the user's
+  model), after the cloud sync changed the model, half a second after an edit of the user's
   (`TriggerSave` marks it, the debounced `Save` starts the sync), and when the files changed.
   - No edit since the last sync: what the files say that the model does not is given to the
     model. It is reloaded from its own saved form with the texts applied (`ModelFiles.ApplyTo`,
-    then `LoadCachedModelDataAsync`, as a cloud pull does), marked `HasUserEdits` so the cloud
-    copy gets the team's change.
+    then `LoadCachedModelDataAsync`); the cloud sync sees the change as any other, in the
+    model's texts.
   - An edit since the last sync: the model's texts are written. If the files changed too since
     the last sync (a pull the watcher has not reported yet), the three texts are merged line by
     line first (`ModelFiles.MergedWith`: this side where it changed a thing, the other side
@@ -178,19 +176,39 @@ Left open:
 - The workspace model has its own files (`workspace.*`), but does not read the layout files
   of its sources' own models yet (it still takes their saved models, `SourceLayout`).
 - A failed read or write is reported at every try (a language server that is down, at every edit).
-- The cloud copy of a shared model is still the whole document: an edit on another device is
-  pulled, then written to the files, as the whole diagram of that device. If the files here
-  got a teammate's change meanwhile (a pull) that the other device does not have, the written
-  files take it back (it shows as a change in git). Both edited is the cloud sync's conflict
-  dialog. Phase 3 syncs line by line.
 - An edit in the first moment after a shared model is opened, before its files were read for
   the first time, is replaced by the files.
 
 ## Next
 
-3. **Cloud sync in three parts** (parsed snapshot, rules, layout, with the branch): VS Code
-   sends all and takes rules and layout, the browser takes all and sends rules and layout,
-   later edit wins per line. The API changes, and `HasUserEdits` and the structure hash go or
-   shrink.
+3. **Cloud sync, the rest.** Part 1 is built (below). Left: the branch and commit of a
+   snapshot in the cloud, the question in VS Code when edits arrive that were made on another
+   branch, and the branch shown in the browser app.
 4. **Follow-ups.** A rename guess, the branch and commit shown in the browser app, a command
    that lists and clears lines for missing code.
+
+## The cloud copy (phase 3, part 1, Dec 16 2026)
+
+The cloud keeps a model as two parts, and the app syncs them differently (how and why is in
+`.claude/rules/ui.md`, "Cloud sync: a snapshot one way, rules and layout line by line"):
+
+- **The snapshot** (`<key>.json.gz`, the whole model as before) goes one way: sent by a
+  device that parses the model (VS Code, the dev host) when its structure is new, taken by a
+  device that only shows it (the browser app).
+- **The user's part** (`<key>.user.json`: the same two texts as the files in
+  `.dependinator/`) goes both ways and is merged line by line against what both sides had at
+  the last sync (`CloudSyncMark`, saved with the model). Stored only when the cloud's part is
+  still the one merged with (the blob's ETag), else merged again. No conflict dialog: of two
+  changes to the same thing the one synced last stays.
+- API: `GET/PUT /api/models/{key}/user` (`CloudUserPart`, `CloudUserPartUpdate`,
+  `CloudUserPartResult`); the list carries each model's `UserPartVersion`. Through the same
+  layers as the snapshot (`CloudSyncHttpClient`, `ICloudSyncRpcService`, `ICloudSyncService`).
+- With a shared diagram the two channels meet in the model: an edit from another device
+  changes the model, which is an edit for the files (written in VS Code), and a teammate's
+  change of the files changes the model, which the next sync sends. Both merge by line.
+- Tests: `AppCloudSyncServiceTests` and `CloudSyncOfModelsTests` run two or three devices
+  against one `FakeCloud`; `BlobCloudModelStoreTests` run the ETag conditions on Azurite.
+- Not tried on two real devices from a cloud session: Michael checks VS Code and the browser
+  app (or the iPad) on the same account.
+- Old app versions do not read the user's part and still push whole documents with their
+  conflict dialog; no migration (not asked for).

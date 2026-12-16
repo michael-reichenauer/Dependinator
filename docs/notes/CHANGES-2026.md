@@ -778,6 +778,12 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   files in `.dependinator/` at the repo root (`ModelSharing`, Core's `IModelFilesService`):
   written with every edit, read again when a pull or a branch switch changes them. A diagram
   can stay personal, and the app asks when the team's files arrive beside one the user arranged.
+- **Cloud sync without conflicts (Dec 16).** The cloud keeps a model as a parsed snapshot and
+  the user's part (rules and layout, the same two texts as the repo files). A device that
+  parses the model sends the snapshot and a device that only shows it takes it; rules and
+  layout go both ways and are merged line by line, so an edit in the browser app and one in
+  VS Code both stay. The "Sync Conflict" dialog, the content hash baselines and the
+  `HasUserEdits` mark are gone (`AppCloudSyncService.SyncModelAsync`, `CloudSyncMark`).
 - **Model handling.**
   - Saves are debounced and model locking lives in `ModelMgr` (Mar).
   - New empty model, delete model and reload (Jul).

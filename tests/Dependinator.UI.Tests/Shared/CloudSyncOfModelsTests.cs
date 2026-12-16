@@ -107,6 +107,30 @@ public class CloudSyncOfModelsTests
         await AssertAtRestAsync(cloud, vsCode, browser);
     }
 
+    // The demo model in the browser app on two devices: neither parses it for the cloud, each
+    // makes it itself, and the first one's snapshot is the cloud's
+    [Fact]
+    public async Task Sync_ShouldBringEditsBetweenTwoDevicesThatOnlyShowTheModel()
+    {
+        FakeCloud cloud = new(Path);
+        Device first = await Device.ShownAsync(cloud);
+        AssertOk(await first.Sync.SyncNowAsync());
+
+        Device second = await Device.ShownAsync(cloud);
+        second.SetAlias(Service, "The service");
+        AssertOk(await second.Sync.SyncNowAsync());
+        Assert.Contains("The service", cloud.UserPart!.Layout);
+
+        first.SetAlias(Api, "The API");
+        AssertOk(await first.Sync.SyncNowAsync());
+        AssertOk(await second.Sync.SyncNowAsync());
+
+        Assert.Equal(("The service", "The API"), (first.AliasOf(Service), first.AliasOf(Api)));
+        Assert.Equal(("The service", "The API"), (second.AliasOf(Service), second.AliasOf(Api)));
+        Assert.Equal(1, cloud.SnapshotPushes);
+        await AssertAtRestAsync(cloud, first, second);
+    }
+
     // Nothing more is sent, taken or changed once every device has synced: a model whose texts
     // came back another way from a load would be sent again by each device in turn, for ever
     static async Task AssertAtRestAsync(FakeCloud cloud, params Device[] devices)
@@ -184,6 +208,15 @@ public class CloudSyncOfModelsTests
         public static async Task<Device> ParsedAsync(FakeCloud cloud)
         {
             Device device = new(cloud, isParsedHere: true);
+            AssertOk(await device.ModelService.LoadAsync(Path));
+            device.LayOut();
+            return device;
+        }
+
+        // A device that makes the model itself but does not parse it from code (a demo model)
+        public static async Task<Device> ShownAsync(FakeCloud cloud)
+        {
+            Device device = new(cloud, isParsedHere: false);
             AssertOk(await device.ModelService.LoadAsync(Path));
             device.LayOut();
             return device;

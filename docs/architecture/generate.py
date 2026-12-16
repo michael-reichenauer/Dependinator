@@ -506,8 +506,8 @@ write("5-vscode.svg", d, "VS Code integration view: the UI in the webview calls 
 d = Diagram(1400, 760, "Dependinator cloud sync and identity view")
 d.group(20, 60, 400, 230, "Browser app", "dependinator.com")
 d.box("bui", 50, 105, 340, 160, "Dependinator.UI", [
-    "AppCloudSyncService: compares the local", "and the cloud copy by content hash,",
-    "pushes local edits, pulls newer copies", "HttpCloudSyncService: calls /api",
+    "AppCloudSyncService: takes the parsed", "snapshot, merges rules and layout",
+    "line by line with the cloud's", "HttpCloudSyncService: calls /api",
     "Clerk.js: sign-in in the page"], icon="View", tint=ACCENT)
 
 d.group(20, 330, 400, 400, "VS Code", "the same UI, another transport")

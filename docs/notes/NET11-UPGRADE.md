@@ -25,7 +25,7 @@ Background: the `result-union-kit.md` notes (kept outside the repo), section 7.
   in the affected `Usings.cs`, or rename ours; do not remove the global using of `Dependinator.Core.Utils`.
 - Still open, optional: CSharpier 1.3.0 is the version in use; check its release notes for C# 15
   support. Until it parses the `union` keyword, keep the hand-written union structs. Converting
-  `Result.cs` and `src/Dependinator.UI/Shared/CloudSync/SyncDownOutcome.cs` to `union` declarations
+  `Result.cs` to a `union` declaration
   later is optional; note a compiler-generated union adds the `HasValue`/`TryGetValue` members the kit
   deliberately leaves out, and the `Error` accessor and `Result<T>` → `Result` conversion would have
   to be kept as extensions.
