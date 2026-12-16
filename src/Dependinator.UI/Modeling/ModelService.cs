@@ -129,7 +129,17 @@ interface IModelService
 
     // Shared: use the files the repo has; Personal: keep the diagram to this device.
     Task SetSharingChoiceAsync(SharingChoice choice);
+
+    // What the open model's shared layout file says about code the model does not have.
+    Task<MissingCode> GetSharedMissingCodeAsync();
+
+    // Removes that from the file.
+    Task<Result> RemoveSharedMissingCodeAsync(IReadOnlyCollection<string> names);
 }
+
+// The nodes a shared layout file has lines about and the model does not have. IsParsedClean:
+// the model is all of a parse without errors, so they are not just code that did not compile.
+record MissingCode(IReadOnlyList<string> Names, bool IsParsedClean);
 
 // What a change to the open model's saved content moves: a save request or a model load (Saves,
 // bumped after the change), or another model. Read before the content, so content read after
@@ -594,6 +604,16 @@ class ModelService : IModelService, IDisposable
             // update is all of that model
             if (model.Path != path)
                 return Result.Ok;
+            // Code that was moved or renamed keeps what the user set on it. For a shared
+            // diagram that is a change of its files, written like an edit unless the files
+            // changed with the code (ModelSharing.MarkCarried).
+            if (RenameGuess.CarryOver(model) is { Count: > 0 } carried)
+            {
+                sharing.MarkCarried(carried);
+                // A carried hidden or dimmed state: the parse set the lines' visibility before
+                LineVisibility.Update(model);
+                model.BumpVisibilityVersion();
+            }
             modelStructureService.ClearNotUpdated(model);
             PassThroughService.UpdatePassThroughFlags(model);
         }
@@ -1301,6 +1321,21 @@ class ModelService : IModelService, IDisposable
         var path = modelMgr.ModelPath;
         Result result = new Error("Another model was opened.");
         await InRefreshGateAsync(path, async () => result = await sharing.ShareAsync(path));
+        return result;
+    }
+
+    public async Task<MissingCode> GetSharedMissingCodeAsync() =>
+        new(await sharing.GetMissingCodeAsync(modelMgr.ModelPath), isParsedClean);
+
+    public async Task<Result> RemoveSharedMissingCodeAsync(IReadOnlyCollection<string> names)
+    {
+        var path = modelMgr.ModelPath;
+        Result result = new Error("Another model was opened.");
+        await InRefreshGateAsync(path, async () =>
+        {
+            result = await sharing.RemoveMissingCodeAsync(path, names);
+            await SyncSharedFilesInGateAsync(path);
+        });
         return result;
     }
 

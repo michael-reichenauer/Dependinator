@@ -57,6 +57,25 @@
           @State.LayoutName<br />@State.RulesName
         </MudText>
       }
+      @if (State.Status == SharingStatus.Shared && missing is { Names.Count: > 0 })
+      {
+        @* Lines about code that is gone are kept until the next edit after a parse without
+           errors: the code may be back (another branch, a compile error). Here the user can
+           look at them and remove them now. *@
+        <MudText Typo="Typo.body2" Class="mt-3" data-testid="sharing-missing">
+          The layout file has lines about @MissingCount that @(missing.Names.Count == 1 ? "is" : "are") not in
+          the code now: @MissingSample
+        </MudText>
+        @if (!missing.IsParsedClean)
+        {
+          <MudText Typo="Typo.body2" Class="mt-1" data-testid="sharing-missing-unclean">
+            The last parse had errors, so code that did not compile counts as missing.
+          </MudText>
+        }
+        <MudButton Size="Size.Small" Class="mt-1" OnClick="RemoveMissingAsync" Disabled="@isBusy"
+                   title="Removes these lines from the layout file; the rules file is not changed"
+                   data-testid="sharing-remove-missing">Remove These Lines</MudButton>
+      }
       @if (error is not null)
       {
         <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3" data-testid="sharing-error">@error</MudAlert>
@@ -119,6 +138,14 @@
 
   bool isBusy;
   string? error;
+  MissingCode? missing;
+
+  string MissingCount => missing!.Names.Count == 1 ? "1 node" : $"{missing.Names.Count} nodes";
+
+  string MissingSample =>
+    string.Join(", ", missing!.Names.Take(MissingShown)) + (missing.Names.Count > MissingShown ? ", …" : "");
+
+  const int MissingShown = 5;
 
   SharingState State => modelService.Sharing ?? SharingState.Unavailable;
 
@@ -139,6 +166,29 @@
 
   protected override void OnInitialized() => applicationEvents.UIStateChanged += OnChanged;
 
+  protected override async Task OnInitializedAsync()
+  {
+    missing = await modelService.GetSharedMissingCodeAsync();
+  }
+
+  async Task RemoveMissingAsync()
+  {
+    (isBusy, error) = (true, null);
+    try
+    {
+      if (missing is not null && await modelService.RemoveSharedMissingCodeAsync(missing.Names) is Error e)
+        error = e.Message;
+      missing = await modelService.GetSharedMissingCodeAsync();
+    }
+    finally
+    {
+      isBusy = false;
+    }
+  }
+
+  // The list is of when the dialog opened (reading it takes the files and the whole model,
+  // too much for every change). The button removes the lines of the listed nodes only,
+  // whatever went missing since.
   void OnChanged() => _ = InvokeAsync(StateHasChanged);
 
   async Task ShareAsync()

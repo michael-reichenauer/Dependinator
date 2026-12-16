@@ -65,6 +65,21 @@ public class ShareInRepoTests(ITestOutputHelper output) : E2ETestBase(output)
                 });
             File.WriteAllText(layoutPath, string.Join("\n", changed) + "\n");
             await Expect(App.NodeLabel("From a teammate")).ToBeVisibleAsync(new() { Timeout = 20_000 });
+
+            // Lines about code that is gone stay in the file: the dialog lists them, and
+            // removes them when the user says so
+            File.AppendAllText(layoutPath, "{\"node\":\"gone.bicep\",\"alias\":\"Old\"}\n");
+            await App.ClickSubMenuItemUntilVisibleAsync(
+                "menu-export",
+                "menu-share-in-repo",
+                Page.GetByTestId("sharing-title")
+            );
+            await Expect(Page.GetByTestId("sharing-missing")).ToContainTextAsync("1 node");
+            await Expect(Page.GetByTestId("sharing-missing")).ToContainTextAsync("gone.bicep");
+            await App.ClickUntilGoneAsync(Page.GetByTestId("sharing-remove-missing"));
+            await WaitForAsync(() => !File.ReadAllText(layoutPath).Contains("gone.bicep"));
+            Assert.Contains("\"alias\":\"From a teammate\"", File.ReadAllText(layoutPath));
+            await Page.GetByTestId("sharing-close").ClickAsync();
         }
         finally
         {

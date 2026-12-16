@@ -171,6 +171,144 @@ public class ModelSharingTests
         Assert.Empty(reloads);
     }
 
+    [Fact]
+    public async Task RemoveMissingCodeAsync_ShouldRemoveTheLinesAboutNodesTheModelDoesNotHave()
+    {
+        model = WithAlias(model, "App.Core", "The core");
+        await SyncAsync();
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Gone\",\"alias\":\"Old\"}\n");
+        await SyncAsync();
+
+        Assert.Equal(["App.Gone"], await sharing.GetMissingCodeAsync(Path));
+        AssertOk(await sharing.RemoveMissingCodeAsync(Path, ["App.Gone", "App.NotListed"]));
+        await SyncAsync();
+
+        Assert.Empty(await sharing.GetMissingCodeAsync(Path));
+        Assert.DoesNotContain("App.Gone", repoFiles!.Value.Layout);
+        Assert.Contains("\"alias\":\"The core\"", repoFiles.Value.Layout);
+        Assert.Empty(reloads);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task GetMissingCodeAsync_ShouldGiveNone_ForAModelThatIsNotShared()
+    {
+        await SyncAsync();
+
+        Assert.Empty(await sharing.GetMissingCodeAsync(Path));
+        AssertError(await sharing.RemoveMissingCodeAsync(Path, []));
+    }
+
+    // A refresh gave a moved node what the user had set on the old one (RenameGuess): the
+    // files say it under the new name from then on, like an edit
+    [Fact]
+    public async Task SyncAsync_ShouldWriteWhatARefreshCarriedOver()
+    {
+        await ShareAsync();
+
+        model = WithAlias(model, "App.UI", "The screens");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Equal(1, writeCount);
+        Assert.Empty(reloads);
+    }
+
+    // A node that came back in the parse that carried (a compile error fixed, a branch
+    // switched back to) has its lines waiting in the files: they are not written over
+    [Fact]
+    public async Task SyncAsync_ShouldKeepTheLinesOfNodesThatCameBack_WhenWritingWhatARefreshCarriedOver()
+    {
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Back\",\"alias\":\"Kept\"}\n");
+        await SyncAsync(parsedClean: true);
+
+        model = model with { Nodes = [.. model.Nodes, Node("App.Back", "App", new Rect(540, 60, 100, 100))] };
+        model = WithAlias(model, "App.UI", "The screens");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Contains("{\"node\":\"App.Back\",\"alias\":\"Kept\"}", repoFiles.Value.Layout);
+        Assert.Equal("Kept", Assert.Single(reloads).Nodes.Single(n => n.Name == "App.Back").Alias);
+        Assert.Equal("The screens", reloads[0].Nodes.Single(n => n.Name == "App.UI").Alias);
+    }
+
+    // The files already say what the new node looks like (lines kept from the branch where
+    // it has that name): they win over the guess
+    [Fact]
+    public async Task SyncAsync_ShouldKeepWhatTheFilesSayAboutACarriedNode()
+    {
+        model = WithAlias(model, "App.UI", "From the files");
+        await SyncAsync();
+        await ShareAsync();
+
+        model = WithAlias(model, "App.UI", "A guess");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"From the files\"", repoFiles!.Value.Layout);
+        Assert.Equal("From the files", model.Nodes.Single(n => n.Name == "App.UI").Alias);
+    }
+
+    // A carry is a guess, not the user's edit: no line about missing code is dropped for it,
+    // also after a parse without errors
+    [Fact]
+    public async Task SyncAsync_ShouldKeepTheLinesOfMissingCode_WhenWritingWhatACleanRefreshCarriedOver()
+    {
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Gone\",\"alias\":\"Old\"}\n");
+        await SyncAsync(parsedClean: true);
+        await SyncAsync(parsedClean: true);
+
+        model = WithAlias(model, "App.Shared", "Common");
+        sharing.MarkCarried(["App.Shared"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("\"alias\":\"Common\"", repoFiles!.Value.Layout);
+        Assert.Contains("App.Gone", repoFiles.Value.Layout);
+    }
+
+    // The parse that carried had errors: code that did not compile is missing from the
+    // model, and its lines stay although the parse before was clean
+    [Fact]
+    public async Task SyncAsync_ShouldKeepTheLinesOfMissingCode_WhenWritingWhatAnUncleanRefreshCarriedOver()
+    {
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Gone\",\"alias\":\"Old\"}\n");
+        await SyncAsync(parsedClean: true);
+        await SyncAsync(parsedClean: true);
+
+        model = WithAlias(model, "App.UI", "The screens");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: false);
+
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Contains("App.Gone", repoFiles.Value.Layout);
+    }
+
+    // A pull or a branch switch brings the moved code and the files together: what the
+    // files say about the new node is the team's, and the guess gives way
+    [Fact]
+    public async Task SyncAsync_ShouldTakeTheFiles_WhenTheyChangedWithTheCodeARefreshCarriedOverFor()
+    {
+        await ShareAsync();
+
+        Pull(m => WithAlias(m, "App.UI", "The team's name"));
+        model = WithAlias(model, "App.UI", "A guess");
+        sharing.MarkCarried(["App.UI"]);
+        await SyncAsync(parsedClean: true);
+
+        Assert.Equal(0, writeCount);
+        Assert.Equal("The team's name", model.Nodes.Single(n => n.Name == "App.UI").Alias);
+
+        // And it is no edit that waits for the next sync
+        await SyncAsync();
+        Assert.Equal(0, writeCount);
+    }
+
     // A parse, a layout the app made: the files change only for what the user did
     [Fact]
     public async Task SyncAsync_ShouldNotWrite_WhenTheUserEditedNothing()

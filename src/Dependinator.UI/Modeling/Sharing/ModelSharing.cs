@@ -64,6 +64,12 @@ interface IModelSharing
     // The user edited the model: the next sync writes the files
     void MarkEdited();
 
+    // A refresh carried what the user set on nodes that are gone over to the new nodes they
+    // were moved or renamed to (RenameGuess), the ones named: those nodes are written to the
+    // files, unless the files changed too by then. A pull or a branch switch brings code and
+    // files together, and what the files say about the new nodes is then the team's.
+    void MarkCarried(IReadOnlyCollection<string> nodeNames);
+
     // Whether an edit waits to be written to the files of a shared model
     bool IsWritePending { get; }
 
@@ -84,6 +90,13 @@ interface IModelSharing
     Task<Result> ShareAsync(string path);
 
     Task SetChoiceAsync(string path, SharingChoice choice);
+
+    // The nodes the shared layout file says something about and the model does not have
+    // (LayoutFile.MissingIn); none for a model that is not shared.
+    Task<IReadOnlyList<string>> GetMissingCodeAsync(string path);
+
+    // Removes from the shared layout file what it says about such nodes.
+    Task<Result> RemoveMissingCodeAsync(string path, IReadOnlyCollection<string> names);
 
     // The branch and commit of the repo the model is in; RepoHead.None for a model outside a
     // repo. An error when it could not be read: that is not "in no repo".
@@ -109,6 +122,7 @@ class ModelSharing(
     ModelFiles? syncedModelFiles;
     string syncedPath = "";
     bool isEdited;
+    IReadOnlyCollection<string>? carried;
 
     // The model is all of a parse without errors, made after the files last changed outside
     // the app: only then is code that the model does not have really gone, and what the files
@@ -124,8 +138,13 @@ class ModelSharing(
     public void Clear()
     {
         (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, "", false, false);
+        carried = null;
         SetState(SharingState.Unavailable);
     }
+
+    // Added to the ones of a carry that is not written yet (a write that failed)
+    public void MarkCarried(IReadOnlyCollection<string> nodeNames) =>
+        carried = carried is null ? nodeNames : [.. carried, .. nodeNames];
 
     public void MarkEdited()
     {
@@ -173,7 +192,10 @@ class ModelSharing(
         if (!IsOpen(path))
             return false; // Another model was opened meanwhile
         if (syncedPath != path)
+        {
             (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, path, false, false);
+            carried = null;
+        }
 
         if (!found.IsInRepo)
         {
@@ -184,6 +206,7 @@ class ModelSharing(
         {
             // Nothing to keep in line. Files that come later (a pull, a branch) are new to the model
             (syncedFiles, syncedModelFiles, isEdited, canDropMissing) = (null, null, false, false);
+            carried = null;
             var status = choice == SharingChoice.Personal ? SharingStatus.Personal : SharingStatus.NotShared;
             // Looked at once per model: an edit says so from then on (MarkEdited)
             var hasOwnContent =
@@ -202,8 +225,15 @@ class ModelSharing(
         // Changed outside the app: about code that may not be parsed yet. Also when this sync
         // follows a parse: the parse can have started before the files and their code came.
         var isChangedOutside = theirs != syncedFiles;
-        if (isChangedOutside)
+        // After a parse with errors too: this very sync can write (what the refresh carried
+        // over), and code that did not compile is missing from the model
+        if (isChangedOutside || parsedClean == false)
             canDropMissing = false;
+
+        // What a refresh carried over to moved or renamed nodes is written. Not when the files
+        // changed as well: they came with the code, and say what the new nodes are to look like.
+        var carriedNodes = isChangedOutside ? null : carried;
+        carried = null;
 
         if (choice != SharingChoice.Shared)
         {
@@ -231,6 +261,25 @@ class ModelSharing(
                 isEdited = true; // The next sync tries again
                 return e;
             }
+        }
+        else if (carriedNodes is not null && syncedFiles is not null)
+        {
+            // Only the carried nodes are written as the model has them, and only the ones the
+            // files say nothing about. Every other node is as the files say: a node that came
+            // back in the same parse (a compile error fixed, a branch switched back to) has
+            // its lines waiting there, and the model takes them below. No line about missing
+            // code is dropped: this is a guess, not the user's edit.
+            var said = LayoutFile.NodesIn(theirs.Layout);
+            var names = carriedNodes.Where(n => !said.Contains(n)).ToHashSet(StringComparer.Ordinal);
+            var own = model.Nodes.Where(n => names.Contains(n.Name)).ToDictionary(n => n.Name);
+            var applied = theirs.ApplyTo(model);
+            applied = applied with { Nodes = [.. applied.Nodes.Select(n => own.GetValueOrDefault(n.Name, n))] };
+            files = ModelFiles.Of(applied, syncedFiles, keepMissing: true);
+            carried = carriedNodes; // Stays for the next sync when the write fails or throws
+            if (files != theirs && await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
+                return e;
+            carried = null;
+            modelFiles = ModelFiles.Of(model, files);
         }
         else
         {
@@ -309,6 +358,51 @@ class ModelSharing(
             (syncedFiles, syncedModelFiles, syncedPath) = (files, files, path);
             SetState(StateOf(found, SharingStatus.Shared) with { HasTeamFiles = true });
             return Result.Ok;
+        }
+        catch (Exception e)
+        {
+            // In VS Code a lost call to the language server throws
+            return new Error("The language server could not be reached.", e);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<string>> GetMissingCodeAsync(string path)
+    {
+        if (!CanBeShared(path) || State.Status != SharingStatus.Shared)
+            return [];
+        try
+        {
+            if (await ReadFilesAsync(path) is not Found(var found, _) || !found.IsShared || !IsOpen(path))
+                return [];
+            return LayoutFile.MissingIn(found.Layout, Capture(isSyncOfEdits: false).Model);
+        }
+        catch (Exception)
+        {
+            return []; // A lost call to the language server: nothing to show
+        }
+    }
+
+    public async Task<Result> RemoveMissingCodeAsync(string path, IReadOnlyCollection<string> names)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (!CanBeShared(path) || State.Status != SharingStatus.Shared)
+                return new Error("This diagram is not shared in the repo.");
+            var readResult = await ReadFilesAsync(path);
+            if (readResult is not Found(var found, _))
+                return readResult.Error;
+            if (!found.IsShared || !IsOpen(path))
+                return new Error("This diagram is not shared in the repo.");
+
+            // Only the file changes: the model says nothing about nodes it does not have, so
+            // the next sync finds the two in line as before
+            var layout = LayoutFile.WithoutMissing(found.Layout, Capture(isSyncOfEdits: false).Model, names);
+            return await modelFilesService.WriteAsync(path, found.Rules ?? "", layout);
         }
         catch (Exception e)
         {

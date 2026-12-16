@@ -181,7 +181,7 @@ Left open:
 
 ## Next
 
-4. **Follow-ups.** A rename guess, a command that lists and clears lines for missing code.
+Phases 1 to 4 are built. Left open is listed per phase.
 
 ## The cloud copy (phase 3, part 1, Dec 16 2026)
 
@@ -236,3 +236,66 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
 - Not tried on real devices from a cloud session. Left open: a branch switch that changes
   neither code nor diagram is noticed only at the next sync; a part stored by an app from
   before the stamp has no branch and is taken without a question.
+
+## Moved and renamed code, and lines about code that is gone (phase 4, Dec 16 2026)
+
+- **The rename guess is made in the refresh, not in the files** (`Modeling/RenameGuess.cs`,
+  called by `ModelService` just before `ClearNotUpdated`): that is the one moment the nodes
+  that go and the nodes that are new are both known, and it works for every model, shared or
+  not. A new node (`Node.AddedStamp` is this parse's stamp) is taken as a node the parse did
+  not give when the two have the same short name and type and no other node of either group
+  has; a container whose own name changed is taken as the old one when all its matched
+  children came from there. Carried over: alias, colors, icon, hidden or dimmed, a
+  container's arrangement, and a node's place when the user arranged its container and that
+  is the same or the old one's match (elsewhere the layout owns the places, and a
+  pass-through node has none of its own). Not carried: bends and labels of lines, rules (a rule about a renamed node
+  shows as unresolved).
+- **Which nodes go is `ClearNotUpdated`'s question, not the stamp's** (review, Dec 16): a
+  container the parser never names itself (an external namespace, made by
+  `GetOrCreateParent`) has an old stamp at every refresh and stays while something is in
+  it. `RenameGuess.Gone` asks as the removal does (old stamp, no link of this parse, all
+  children gone); taken by the stamp alone, a hidden `Microsoft.Extensions.Logging` hid a
+  new `Serilog.Extensions.Logging`.
+- **Only within one source** (a workspace source's root, which can be shown inside another
+  source, else the node at the top): two sources of a workspace model often
+  have files of the same name, and one can be taken out as another is put in. Still a
+  guess by name: on a branch switch of a model that is not shared, unrelated code with the
+  one same name can get a node's look. A project moved to another solution is not followed.
+- After a carry the lines' visibility is set again and the visibility version bumped (the
+  parse did both before the carry). The children of a carried arrangement that got no
+  place back lose the place the layout gave them while the parse was drawn, so the
+  container places them anew instead of leaving them under another child.
+- **For a shared diagram the carried nodes are written to the files**
+  (`ModelSharing.MarkCarried` with their names): without that the next sync took the files,
+  which say nothing of the new names, and the carried part was gone again. Only those nodes
+  are written as the model has them, every other node as the files say: written like an
+  edit (the whole model), the lines kept for nodes that came back in the same parse (a
+  compile error fixed, a branch switched back to) were written over with nothing. Not when the files changed since the last sync: a pull or a
+  branch switch brings moved code and its files together, and what the files say about the
+  new nodes is the team's. So the first teammate who opens Dependinator after a rename gets
+  a changed layout file to commit. A carry after a parse with errors is written with the
+  lines of missing code kept (`canDropMissing` is of the parse before).
+- A guess made in the text of the files was considered and dropped: applied to the text at
+  every sync it has to give the same answer whatever the state of the parse, or the model
+  and the files take turns replacing each other.
+- **Lines about missing code** are listed in the Shared in the Repo dialog
+  (`LayoutFile.MissingIn`, the nodes the layout file names and the model does not have) with
+  "Remove These Lines" (`LayoutFile.WithoutMissing`, `ModelSharing.RemoveMissingCodeAsync`:
+  a change of the file's text alone, the next sync finds model and file in line). The
+  dialog says when the last parse had errors. The list is of when the dialog opened
+  (reading it takes the files and the whole model, too much for every UI change), and the
+  button removes the lines of the listed nodes only (the names are
+  passed along): what went missing since, by a parse with errors or a branch switch, stays. The rules file is not touched: rules about
+  missing nodes are shown and removed in the Rules panel.
+- More from the reviews (Dec 16): a carried node the files already say something about is
+  written as the files say (lines kept from the branch where it has that name win over the
+  guess); a carry write never drops lines about missing code, whatever the parse was (a
+  guess is not the user's edit); the names stay marked until the write succeeded, and a
+  second carry adds to them. What the user set on a new node while the parse was drawn is
+  not replaced. A container with a note, zone or drawn node in it is not followed: the
+  refresh keeps it for the drawn node, so it is not gone (left open).
+- Review finding not acted on: "Remove These Lines" drops a container's line when all its
+  places are of missing nodes. That only resets an arrangement if the model's children had
+  places the file did not, and then model and file were not in line before either.
+- Not tried in VS Code from a cloud session.
+
