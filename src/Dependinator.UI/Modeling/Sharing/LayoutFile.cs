@@ -280,7 +280,9 @@ static class LayoutFile
         foreach (var name in nodes.Names)
         {
             var node = nodes[name];
-            if (file.GetValueOrDefault(new(InOrder, name)) is not { } json)
+            // A line without places is no arrangement (Write keeps one for what a newer version
+            // said on it, after the user handed the container back to the layout)
+            if (file.GetValueOrDefault(new(InOrder, name)) is not { } json || json["nodes"] is not JsonObject)
             {
                 if (node.IsChildrenLayoutCustomized)
                 {

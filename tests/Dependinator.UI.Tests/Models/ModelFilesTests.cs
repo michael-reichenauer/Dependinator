@@ -382,6 +382,9 @@ public class ModelFilesTests
         Assert.Contains("""{"node":"App.Shared","pinned":true}""", layout);
         Assert.Contains("""{"line":["App.Core","App.UI"],"inherits":true,"weight":2}""", layout);
         Assert.DoesNotContain("App.OldNote", layout); // A drawn node the user removed
+        // The line of App.UI has no places: the container stays the layout's
+        var ui = new ModelFiles("", layout).ApplyTo(Parsed()).Nodes.Single(n => n.Name == "App.UI");
+        Assert.True(ui is { IsChildrenLayoutCustomized: false, IsChildrenLayoutRequired: false });
         Assert.Equal(layout, ModelFiles.Of(Edited(), new ModelFiles("", layout), keepMissing: false).Layout);
     }
 
