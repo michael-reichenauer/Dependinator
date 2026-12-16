@@ -181,11 +181,7 @@ Left open:
 
 ## Next
 
-3. **Cloud sync, the rest.** Part 1 is built (below). Left: the branch and commit of a
-   snapshot in the cloud, the question in VS Code when edits arrive that were made on another
-   branch, and the branch shown in the browser app.
-4. **Follow-ups.** A rename guess, the branch and commit shown in the browser app, a command
-   that lists and clears lines for missing code.
+4. **Follow-ups.** A rename guess, a command that lists and clears lines for missing code.
 
 ## The cloud copy (phase 3, part 1, Dec 16 2026)
 
@@ -215,3 +211,28 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   push whole documents with their conflict dialog, and this version syncs nothing with a
   service that lacks the user's part (it says so). **A preview's extension uses the
   production service, so it does not sync until the release** that brings the service.
+
+## Branches in the cloud copy (phase 3, part 2, Dec 16 2026)
+
+- **The stamp.** A device that parses the model reads its repo's branch and commit
+  (`IModelFilesService.GetHeadAsync`: `.git/HEAD`, the branch's file or `packed-refs`, a
+  worktree's `gitdir` and `commondir`; no git process) and sends them in the snapshot
+  (`ModelDto.ParsedFrom`). The user's part names the branch of the code its last change was
+  made of (`CloudUserPart.Branch`): the checked out branch on a parsing device, the snapshot's
+  branch on a device that shows it. A rebase or a bisect is read as the branch it was started
+  on; another detached head (a checked out tag or commit) has no branch, only a commit:
+  edits of any branch wait there, and a part stored from there keeps its branch. The branch is part of the snapshot's hash, so the same code on another
+  branch is a new snapshot for a device that shows it. A repo that keeps its refs as a
+  reftable is read as no repo (no stamp, no question).
+- **The browser app** says in the sync menu which branch and commit its picture is of.
+- **Edits of another branch wait.** With a shared diagram an edit from the cloud is written
+  to the repo's files, which belong to the checked out branch. So when the cloud's part was
+  made of another branch and would change the model, VS Code takes nothing and sends nothing,
+  says so once, and the sync menu explains the two ways on: switch to that branch (the edits
+  are then taken by themselves) or "Take them on <this branch>". A personal diagram takes
+  edits as they come: it is one diagram for all branches of the device.
+- The app does not switch the branch itself, and it does not remember across a restart that
+  edits were taken here (the sync mark does, once the sync that took them is through).
+- Not tried on real devices from a cloud session. Left open: a branch switch that changes
+  neither code nor diagram is noticed only at the next sync; a part stored by an app from
+  before the stamp has no branch and is taken without a question.

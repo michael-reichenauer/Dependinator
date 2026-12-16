@@ -84,6 +84,11 @@ fields (`dp <addr>`, then `dumpobj` each pointer) show what the method captured.
 - A keystroke to a MudBlazor dialog that is still animating in is lost: `SearchDialog.CloseAsync`
   presses Escape until the field is hidden. Put verify-and-retry in page objects, not sleeps in
   tests.
+- A click on a submenu item that opens something goes through
+  `AppPage.ClickSubMenuItemUntilVisibleAsync(parent, item, expected)`, which opens the submenu
+  anew per attempt. `OpenSubMenuItemAsync` then `ClickUntilVisibleAsync` failed in CI (Dec 16
+  2026, "Choose Sources" right after a parse the step before had started): the menu closed
+  under the click, the detached item timed the click out, and that helper never reopens.
 - The first Escape after a submenu opens is always lost (all browsers), so `CloseMenuAsync` costs
   5 s while a submenu is open. Never hover a nested submenu item with a bare `HoverAsync`: use the
   three-argument `OpenSubMenuItemAsync(parent, child, item)`. Check a submenu item's state with

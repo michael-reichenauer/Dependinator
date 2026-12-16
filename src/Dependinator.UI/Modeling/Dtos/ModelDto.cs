@@ -61,7 +61,16 @@ record ModelDto
     // copy.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CloudSyncMark? CloudSync { get; init; }
+
+    // Only in a snapshot sent to the cloud: the branch and commit of the code it was parsed
+    // from. A device that takes the snapshot keeps it in its mark (CloudSyncMark.ParsedFrom).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ParsedFromDto? ParsedFrom { get; init; }
 }
+
+// The git branch ("" for a detached head) and commit of the code a model was parsed from.
+[Serializable]
+record ParsedFromDto(string Branch, string Commit);
 
 // What a model on this device and its copy in the cloud had in common when they were last
 // synced (AppCloudSyncService). Kept in the saved model, so the two are never out of step: a
@@ -73,8 +82,18 @@ record ModelDto
 // UserPartVersion, Rules, Layout: the user's part as it was in the cloud then, which the next
 // sync merges from: what the model says differently since is this device's change, and what
 // the cloud says differently is another device's.
+// ParsedFrom: the branch and commit of that snapshot (null: not known, or not in a repo). On a
+// device that shows the snapshot it is what the picture is of, and the branch its edits are
+// made on; on a device that parses the model it is what it last said the snapshot is of.
 [Serializable]
-record CloudSyncMark(string Account, string SnapshotHash, string UserPartVersion, string Rules, string Layout);
+record CloudSyncMark(
+    string Account,
+    string SnapshotHash,
+    string UserPartVersion,
+    string Rules,
+    string Layout,
+    ParsedFromDto? ParsedFrom = null
+);
 
 // A source of a workspace model and whether it is in the model (see Models.WorkspaceSource).
 [Serializable]

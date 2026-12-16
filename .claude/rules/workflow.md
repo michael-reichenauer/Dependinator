@@ -198,8 +198,10 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   own diagram. Cannot be tried in a cloud session: Michael checks VS Code, two branches and a
   merge. Left open is listed in the note. Phase 3, part 1 (Dec 16): the cloud keeps a parsed
   snapshot (one way) and the user's part (rules and layout, merged line by line, no conflict
-  dialog; the ui rules, "Cloud sync"). Left of phase 3: the branch and commit of a snapshot
-  and the question in VS Code for edits made on another branch. Decided: one line per arranged container, hidden nodes shared, rules
+  dialog; the ui rules, "Cloud sync"). Part 2 (Dec 16): a snapshot and the edits name their
+  branch, the browser app shows which branch and commit its picture is of, and VS Code holds
+  back edits made on another branch until the user takes them (only for a diagram shared in
+  the repo; cannot be tried in a cloud session). Decided: one line per arranged container, hidden nodes shared, rules
   in a file of their own, no backward compatibility.
 - **AI bulk review** of all or selected open cycles, each answer still signed off by the user.
   Settle first: a cost and time estimate (cents and up to a minute per cycle, ~2 at a time), the

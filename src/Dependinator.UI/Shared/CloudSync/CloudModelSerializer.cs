@@ -26,14 +26,28 @@ static class CloudModelSerializer
             CloudModelPath.CreateKey(normalizedPath),
             normalizedPath,
             DateTimeOffset.UtcNow,
-            GetStructureHash(modelDto),
+            GetSnapshotHash(GetStructureHash(modelDto), modelDto.ParsedFrom?.Branch),
             compressedBytes.LongLength,
             Convert.ToBase64String(compressedBytes)
         );
     }
 
-    public static CloudUserPartUpdate CreateUserPartUpdate(string modelPath, string baseVersion, ModelFiles files) =>
-        new(CloudModelPath.Normalize(modelPath), baseVersion, files.Rules, files.Layout);
+    // The hash of a snapshot: what the model is made of and the branch it is said to be of.
+    // The branch is in it so that a device which shows the snapshot takes it again when the
+    // same code is now of another branch: its picture and its edits are said to be of that.
+    // A hash of the two, not the name itself: the cloud keeps the hash where only plain
+    // letters go (a blob's metadata), and a branch can have any.
+    public static string GetSnapshotHash(string structureHash, string? branch) =>
+        string.IsNullOrEmpty(branch)
+            ? structureHash
+            : Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{structureHash}\n{branch}")));
+
+    public static CloudUserPartUpdate CreateUserPartUpdate(
+        string modelPath,
+        string baseVersion,
+        ModelFiles files,
+        string? branch = null
+    ) => new(CloudModelPath.Normalize(modelPath), baseVersion, files.Rules, files.Layout, branch);
 
     // A hash of what the model is made of, as a parse gives it: the nodes and links with their
     // parsed properties, in a fixed order, without anything of the layout. Two models of the

@@ -190,7 +190,8 @@ public sealed class BlobCloudModelStore : ICloudModelStore
                 modelKey,
                 ToVersion(download.Details.ETag),
                 stored?.Rules ?? "",
-                stored?.Layout ?? ""
+                stored?.Layout ?? "",
+                stored?.Branch
             );
         }
         catch (RequestFailedException ex) when (ex.Status == 404)
@@ -206,7 +207,9 @@ public sealed class BlobCloudModelStore : ICloudModelStore
         CancellationToken cancellationToken
     )
     {
-        byte[] contentBytes = JsonSerializer.SerializeToUtf8Bytes(new StoredUserPart(update.Rules, update.Layout));
+        byte[] contentBytes = JsonSerializer.SerializeToUtf8Bytes(
+            new StoredUserPart(update.Rules, update.Layout, update.Branch)
+        );
         BlobContainerClient containerClient = await GetContainerClientAsync(cancellationToken);
         string blobName = GetUserPartBlobName(user, modelKey);
         BlobClient blobClient = containerClient.GetBlobClient(blobName);
@@ -235,7 +238,7 @@ public sealed class BlobCloudModelStore : ICloudModelStore
             );
             return new CloudUserPartResult(
                 IsStored: true,
-                new CloudUserPart(modelKey, ToVersion(response.Value.ETag), update.Rules, update.Layout)
+                new CloudUserPart(modelKey, ToVersion(response.Value.ETag), update.Rules, update.Layout, update.Branch)
             );
         }
         catch (RequestFailedException ex) when (ex.Status is 409 or 412)
@@ -244,7 +247,7 @@ public sealed class BlobCloudModelStore : ICloudModelStore
         }
     }
 
-    sealed record StoredUserPart(string Rules, string Layout);
+    sealed record StoredUserPart(string Rules, string Layout, string? Branch = null);
 
     // An ETag as it is on a blob and in a listing (the listing gives it without its quotes)
     static string ToVersion(ETag etag) => etag.ToString("H");

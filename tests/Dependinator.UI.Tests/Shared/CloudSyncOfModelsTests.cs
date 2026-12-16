@@ -187,7 +187,13 @@ public class CloudSyncOfModelsTests
                 Mock.Of<IProgressService>(),
                 Mock.Of<IVsCodeSendService>(),
                 Mock.Of<ISaveStatusService>(),
-                Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
+                Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>(s =>
+                    s.State == Dependinator.UI.Modeling.Sharing.SharingState.Unavailable
+                    && s.GetHeadAsync(It.IsAny<string>())
+                        == Task.FromResult<Result<Dependinator.Core.Shared.RepoHead>>(
+                            Dependinator.Core.Shared.RepoHead.None
+                        )
+                )
             );
             canvasService
                 .Setup(c => c.LoadAsync(Path, It.IsAny<bool?>()))

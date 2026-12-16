@@ -12,7 +12,9 @@
 @* The cloud button opens a status popover: who is signed in, how this model relates to its
    cloud copy, and explicit actions (sign in, sync now, sign out). The icon itself only reports
    state; a click never does something different depending on it. A model and its cloud copy
-   are merged by themselves, so there is nothing for the user to resolve. *@
+   are merged by themselves, so there is nothing for the user to resolve. The one question:
+   edits another device made of another branch than the one checked out here, for a diagram
+   whose edits are written to the repo's files (WaitingEdits). *@
 <MudTooltip Text="@CloudStatusText">
     <MudMenu @ref="menu" Icon="@CurrentCloudIconInfo.Icon" IconColor="@CurrentCloudIconInfo.Color"
              Class="@(IsCloudConnecting ? "cloud-connecting" : null)" AnchorOrigin="Origin.BottomLeft"
@@ -48,8 +50,40 @@
                     <MudIcon Icon="@CurrentCloudIconInfo.Icon" Color="@CurrentCloudIconInfo.Color" Size="Size.Small" />
                     <span>@ModelStatusText</span>
                 </div>
+                @if (Waiting is not null)
+                {
+                    <div class="dep-cloud__line" data-testid="cloud-waiting-edits">
+                        <span>
+                            @if (Waiting.OwnBranch == "")
+                            {
+                                <text>This repo is on no branch (a detached head). </text>
+                            }
+                            else
+                            {
+                                <text>This repo is on <b>@Waiting.OwnBranch</b>. </text>
+                            }
+                            Switch to <b>@Waiting.Branch</b> and they are taken by themselves, or take them here:
+                            they are written to the diagram's files as they are checked out now.
+                        </span>
+                    </div>
+                }
+                @if (SnapshotSourceText is not null)
+                {
+                    <div class="dep-cloud__line" data-testid="cloud-snapshot-source">
+                        <MudIcon Icon="@Icons.Material.Outlined.AccountTree" Size="Size.Small" />
+                        <span>@SnapshotSourceText</span>
+                    </div>
+                }
                 <div class="dep-cloud__actions">
-                    @if (CurrentCloudSyncState is CloudSyncState.HasLocalChanges or CloudSyncState.HasRemoteChanges)
+                    @if (Waiting is not null)
+                    {
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.CloudDownload" OnClick="TakeWaitingEditsAsync"
+                                   data-testid="cloud-take-edits">
+                            @(Waiting.OwnBranch == "" ? "Take them here" : $"Take them on {Waiting.OwnBranch}")
+                        </MudButton>
+                    }
+                    else if (CurrentCloudSyncState is CloudSyncState.HasLocalChanges or CloudSyncState.HasRemoteChanges)
                     {
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
                                    StartIcon="@Icons.Material.Outlined.CloudSync" OnClick="SyncNowAsync" data-testid="cloud-sync-now">
@@ -75,12 +109,31 @@
     static readonly CloudIconInfo HasLocalChanges = new(Icons.Material.Outlined.CloudUpload, Color.Info);
     static readonly CloudIconInfo HasRemoteChanges = new(Icons.Material.Outlined.CloudDownload, Color.Info);
     static readonly CloudIconInfo IsSynced = new(Icons.Material.Filled.CloudDone, Color.Success);
+    static readonly CloudIconInfo HasWaitingEdits = new(Icons.Material.Outlined.CloudDownload, Color.Warning);
 
     string MenuClass => themeService.IsDark ? "dep-dark-menu" : "dep-light-menu";
     global::Shared.CloudAuthState AuthState => appCloudSyncService.AuthState;
     CloudSyncState CurrentCloudSyncState => appCloudSyncService.GetCloudSyncState();
     bool IsCloudConnecting => appCloudSyncService.IsConnecting;
-    CloudIconInfo CurrentCloudIconInfo => IsCloudConnecting ? Connecting : GetCloudIconInfo(CurrentCloudSyncState);
+    WaitingEdits? Waiting => AuthState.IsAuthenticated ? appCloudSyncService.WaitingEdits : null;
+    CloudIconInfo CurrentCloudIconInfo =>
+        IsCloudConnecting ? Connecting
+        : Waiting is not null ? HasWaitingEdits
+        : GetCloudIconInfo(CurrentCloudSyncState);
+
+    // What the picture is of, on a device that shows a model another device parsed: the code
+    // can be further along, or on another branch, than what is shown.
+    string? SnapshotSourceText =>
+        appCloudSyncService.ShownSnapshotSource is not { } source ? null
+        : (source.Branch, ShortCommit(source.Commit)) switch
+        {
+            ("", "") => null,
+            ("", var commit) => $"Shows the code at commit {commit}.",
+            (var branch, "") => $"Shows the code of branch {branch}.",
+            var (branch, commit) => $"Shows the code of branch {branch} at commit {commit}.",
+        };
+
+    static string ShortCommit(string commit) => commit.Length > 7 ? commit[..7] : commit;
 
     string CloudStatusText =>
         !appCloudSyncService.IsAvailable ? "Device sync unavailable"
@@ -88,7 +141,9 @@
         : AuthState.IsAuthenticated ? $"Device sync enabled for {AuthState.User?.Email ?? AuthState.User?.UserId}. {ModelStatusText} Click for options."
         : "Device sync disabled. Click for options.";
 
-    string ModelStatusText => CurrentCloudSyncState switch
+    string ModelStatusText => Waiting is not null
+        ? $"Edits made on branch {Waiting.Branch} wait in the cloud."
+        : CurrentCloudSyncState switch
     {
         CloudSyncState.IsSynced => "This model is in sync.",
         CloudSyncState.HasLocalChanges => "Changes made here are not in the cloud yet.",
@@ -154,6 +209,13 @@
     {
         await CloseAsync();
         if (await appCloudSyncService.SyncNowAsync() is Error error)
+            snackbar.Add(error.Message, Severity.Error);
+    }
+
+    async Task TakeWaitingEditsAsync()
+    {
+        await CloseAsync();
+        if (await appCloudSyncService.TakeWaitingEditsAsync() is Error error)
             snackbar.Add(error.Message, Severity.Error);
     }
 

@@ -84,6 +84,10 @@ interface IModelSharing
     Task<Result> ShareAsync(string path);
 
     Task SetChoiceAsync(string path, SharingChoice choice);
+
+    // The branch and commit of the repo the model is in; RepoHead.None for a model outside a
+    // repo. An error when it could not be read: that is not "in no repo".
+    Task<Result<RepoHead>> GetHeadAsync(string path);
 }
 
 [Scoped]
@@ -314,6 +318,24 @@ class ModelSharing(
         finally
         {
             gate.Release();
+        }
+    }
+
+    // In VS Code the language server reads it: a lost call throws, and one to a server that
+    // is gone never answers (the cloud sync waits for this with its locks held).
+    static readonly TimeSpan HeadTimeout = TimeSpan.FromSeconds(10);
+
+    public async Task<Result<RepoHead>> GetHeadAsync(string path)
+    {
+        if (!CanBeShared(path))
+            return RepoHead.None;
+        try
+        {
+            return await modelFilesService.GetHeadAsync(path).WaitAsync(HeadTimeout);
+        }
+        catch (Exception e)
+        {
+            return new Error("The repo's branch could not be read.", e);
         }
     }
 

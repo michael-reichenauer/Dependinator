@@ -55,7 +55,11 @@ public class WholeWorkspaceModelTests(ITestOutputHelper output) : E2ETestBase(ou
         });
 
         // The choice is saved with the model: one source is taken out, and the other stays
-        await App.ClickUntilVisibleAsync(App.MenuItem("menu-choose-sources"), Page.GetByTestId("sources-dialog"));
+        await App.ClickSubMenuItemUntilVisibleAsync(
+            "menu-models",
+            "menu-choose-sources",
+            Page.GetByTestId("sources-dialog")
+        );
         await Expect(Source("main.bicep")).ToHaveAttributeAsync("data-checked", "true");
         await Expect(Source("Dependinator.slnx")).ToHaveAttributeAsync("data-checked", "false");
         await SetTickedAsync(Source("shop"), false);
@@ -65,8 +69,11 @@ public class WholeWorkspaceModelTests(ITestOutputHelper output) : E2ETestBase(ou
         await Expect(App.Node("main.bicep")).ToBeVisibleAsync();
 
         // Put back, only the script project is parsed: the deployment stays as it is
-        await App.OpenSubMenuItemAsync("menu-models", "menu-choose-sources");
-        await App.ClickUntilVisibleAsync(App.MenuItem("menu-choose-sources"), Page.GetByTestId("sources-dialog"));
+        await App.ClickSubMenuItemUntilVisibleAsync(
+            "menu-models",
+            "menu-choose-sources",
+            Page.GetByTestId("sources-dialog")
+        );
         await SetTickedAsync(Source("shop"), true);
         await App.ClickUntilGoneAsync(Page.GetByTestId("sources-ok"));
 
@@ -139,8 +146,11 @@ public class WholeWorkspaceModelTests(ITestOutputHelper output) : E2ETestBase(ou
 
         // The choice is saved with the model, and the sources dialog shows it; there the shop is
         // put back at the top level
-        await App.OpenSubMenuItemAsync("menu-models", "menu-choose-sources");
-        await App.ClickUntilVisibleAsync(App.MenuItem("menu-choose-sources"), Page.GetByTestId("sources-dialog"));
+        await App.ClickSubMenuItemUntilVisibleAsync(
+            "menu-models",
+            "menu-choose-sources",
+            Page.GetByTestId("sources-dialog")
+        );
         await Expect(Place("shop")).ToHaveAttributeAsync("data-value", new Regex("^node:"));
         ILocator topLevel = Page.Locator(".mud-popover-open .mud-list-item")
             .Filter(new() { HasTextRegex = new Regex("^Top level$") });
@@ -149,8 +159,11 @@ public class WholeWorkspaceModelTests(ITestOutputHelper output) : E2ETestBase(ou
         await Expect(Place("shop")).ToHaveAttributeAsync("data-value", "top");
         await App.ClickUntilGoneAsync(Page.GetByTestId("sources-ok"));
 
-        await App.OpenSubMenuItemAsync("menu-models", "menu-choose-sources");
-        await App.ClickUntilVisibleAsync(App.MenuItem("menu-choose-sources"), Page.GetByTestId("sources-dialog"));
+        await App.ClickSubMenuItemUntilVisibleAsync(
+            "menu-models",
+            "menu-choose-sources",
+            Page.GetByTestId("sources-dialog")
+        );
         await Expect(Place("shop")).ToHaveAttributeAsync("data-value", "top");
         await App.ClickUntilGoneAsync(Page.GetByTestId("sources-cancel"));
     }

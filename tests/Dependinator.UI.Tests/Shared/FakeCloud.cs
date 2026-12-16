@@ -97,7 +97,8 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
     public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
         string modelPath,
         string baseVersion,
-        ModelFiles files
+        ModelFiles files,
+        string? branch = null
     )
     {
         if (OnUserPartPush is { } onPush)
@@ -108,7 +109,7 @@ sealed class FakeCloud(string modelPath = FakeCloud.DefaultModelPath) : ICloudSy
             return new CloudUserPartResult(false, UserPart ?? new CloudUserPart(Key, CloudUserPart.NoVersion, "", ""));
 
         UserPartPushes++;
-        UserPart = new CloudUserPart(Key, $"version {++versions}", files.Rules, files.Layout);
+        UserPart = new CloudUserPart(Key, $"version {++versions}", files.Rules, files.Layout, branch);
         return new CloudUserPartResult(true, UserPart);
     }
 

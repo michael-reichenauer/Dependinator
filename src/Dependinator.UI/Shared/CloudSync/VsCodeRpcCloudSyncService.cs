@@ -105,11 +105,12 @@ class VsCodeRpcCloudSyncService : IVsCodeCloudSyncService
     public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
         string modelPath,
         string baseVersion,
-        ModelFiles files
+        ModelFiles files,
+        string? branch = null
     )
     {
         string modelKey = CloudModelPath.CreateKey(modelPath);
-        CloudUserPartUpdate update = CloudModelSerializer.CreateUserPartUpdate(modelPath, baseVersion, files);
+        CloudUserPartUpdate update = CloudModelSerializer.CreateUserPartUpdate(modelPath, baseVersion, files, branch);
         return await CallAsync("push user part", () => rpcService.PushUserPartAsync(modelKey, update));
     }
 

@@ -107,7 +107,7 @@ public sealed class BlobCloudModelStoreTests : IClassFixture<AzuriteFixture>
         CloudUserPartResult result = await sut.PutUserPartAsync(
             user,
             document.ModelKey,
-            new CloudUserPartUpdate(document.NormalizedPath, CloudUserPart.NoVersion, "rules 1", "layout 1"),
+            new CloudUserPartUpdate(document.NormalizedPath, CloudUserPart.NoVersion, "rules 1", "layout 1", "main"),
             CancellationToken.None
         );
         CloudUserPart stored = await sut.GetUserPartAsync(user, document.ModelKey, CancellationToken.None);
@@ -117,7 +117,7 @@ public sealed class BlobCloudModelStoreTests : IClassFixture<AzuriteFixture>
         Assert.True(result.IsStored);
         Assert.True(stored.Exists);
         Assert.Equal(result.Current, stored);
-        Assert.Equal(("rules 1", "layout 1"), (stored.Rules, stored.Layout));
+        Assert.Equal(("rules 1", "layout 1", "main"), (stored.Rules, stored.Layout, stored.Branch));
         CloudModelMetadata model = Assert.Single(models);
         Assert.Equal(stored.Version, model.UserPartVersion);
     }

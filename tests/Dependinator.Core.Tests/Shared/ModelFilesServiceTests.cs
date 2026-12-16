@@ -167,4 +167,124 @@ public class ModelFilesServiceTests : IDisposable
         }
         return false;
     }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveTheBranchAndItsCommit()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "ref: refs/heads/feature/login\n");
+        Directory.CreateDirectory(Path.Combine(root, ".git", "refs", "heads", "feature"));
+        File.WriteAllText(
+            Path.Combine(root, ".git", "refs", "heads", "feature", "login"),
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        );
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("feature/login", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldReadACommitFromThePackedRefs()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(
+            Path.Combine(root, ".git", "packed-refs"),
+            "# pack-refs with: peeled fully-peeled sorted\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/heads/dev\ncccccccccccccccccccccccccccccccccccccccc refs/heads/main\n^aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        );
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("main", "cccccccccccccccccccccccccccccccccccccccc"), head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveNoBranch_WhenTheHeadIsDetached()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), head);
+    }
+
+    // A worktree's .git is a file that names its git folder, and its branches are in the
+    // main repo's.
+    [Fact]
+    public async Task GetHeadAsync_ShouldReadAWorktree()
+    {
+        var main = Path.Combine(root, "main-git");
+        var own = Path.Combine(main, "worktrees", "tree");
+        Directory.CreateDirectory(Path.Combine(main, "refs", "heads"));
+        Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(main, "refs", "heads", "fix"), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n");
+        File.WriteAllText(Path.Combine(own, "HEAD"), "ref: refs/heads/fix\n");
+        File.WriteAllText(Path.Combine(own, "commondir"), "../..\n");
+        Directory.Delete(Path.Combine(root, ".git"));
+        File.WriteAllText(Path.Combine(root, ".git"), $"gitdir: {own}\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("fix", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveNone_OutsideARepo()
+    {
+        Directory.Delete(Path.Combine(root, ".git"));
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(RepoHead.None, head);
+    }
+
+    // What HEAD says is a path that is read, and what is read is sent to the cloud: only a
+    // branch below the git folder, and only a commit id. A repo with a reftable has a HEAD
+    // that names no real branch.
+    [Theory]
+    [InlineData("ref: refs/heads/.invalid")]
+    [InlineData("ref: refs/heads/../../../secret")]
+    [InlineData("ref: /etc/hostname")]
+    [InlineData("ref: refs/tags/v1")]
+    [InlineData("not a commit")]
+    public async Task GetHeadAsync_ShouldGiveNone_WhenTheHeadNamesNoBranchOrCommit(string headText)
+    {
+        File.WriteAllText(Path.Combine(root, "secret"), "a secret\n");
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), headText + "\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(RepoHead.None, head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveNoCommit_WhenTheBranchFileIsNoCommitId()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+        Directory.CreateDirectory(Path.Combine(root, ".git", "refs", "heads"));
+        File.WriteAllText(Path.Combine(root, ".git", "refs", "heads", "main"), "something else\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("main", ""), head);
+    }
+
+    // A rebase or a bisect detaches the head for as long as it runs, and git notes the branch
+    // it is of: the code is still that branch's work.
+    [Theory]
+    [InlineData("rebase-merge/head-name", "refs/heads/feature/login", "feature/login")]
+    [InlineData("rebase-apply/head-name", "refs/heads/fix", "fix")]
+    [InlineData("BISECT_START", "main", "main")]
+    [InlineData("rebase-merge/head-name", "detached HEAD", "")]
+    [InlineData("BISECT_START", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "")]
+    public async Task GetHeadAsync_ShouldGiveTheBranchOfARebaseOrBisect(string note, string text, string branch)
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");
+        var notePath = Path.Combine(root, ".git", note);
+        Directory.CreateDirectory(Path.GetDirectoryName(notePath)!);
+        File.WriteAllText(notePath, text + "\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead(branch, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), head);
+    }
 }

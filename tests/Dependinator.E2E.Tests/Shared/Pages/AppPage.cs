@@ -331,6 +331,32 @@ public sealed class AppPage
             expected.First
         );
 
+    // Click an item of an app menu submenu until what it opens shows, with the submenu opened
+    // anew for each attempt. The menu can close under the click (a re-render, as when a parse
+    // that an earlier step started completes): the item is then detached, the click times out,
+    // and only opening the menu again recovers (WholeWorkspaceModelTests "Choose Sources", CI
+    // Dec 2026).
+    public async Task ClickSubMenuItemUntilVisibleAsync(string parentTestId, string testId, ILocator expected)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (!await expected.First.IsVisibleAsync())
+                {
+                    ILocator item = await OpenSubMenuItemAsync(parentTestId, testId);
+                    await item.ClickAsync(new() { Timeout = MenuAttemptTimeout });
+                }
+                await expected.First.WaitForAsync(new() { Timeout = MenuAttemptTimeout });
+                return;
+            }
+            catch (Exception e) when (IsRetryable(e) && attempt < MenuAttempts)
+            {
+                await ResetPopoversAsync();
+            }
+        }
+    }
+
     // Press a key on an element until its effect shows, for the same reason: a keystroke whose
     // element re-renders before the server handles it is dropped (AskModelTests' Enter left the
     // question in its field, CI Nov 2026).
