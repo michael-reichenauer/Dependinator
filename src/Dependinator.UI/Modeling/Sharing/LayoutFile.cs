@@ -189,6 +189,52 @@ static class LayoutFile
     // The model with the look of the text in place of its own: what the text does not say is
     // not set, so a model made from the code alone and this text give the diagram the text was
     // written from. A line about a node the model does not have is left out (see Write).
+    // The nodes that the text says something about and the model does not have: code that
+    // was removed, renamed past a guess, is on another branch, or did not compile. Their
+    // lines are kept in the file (see Write) until the user's next edit after a parse without
+    // errors, or until the user removes them (WithoutMissing).
+    public static IReadOnlyList<string> MissingIn(string? text, ModelDto model)
+    {
+        var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        SortedSet<string> missing = new(StringComparer.Ordinal);
+        foreach (var (subject, json) in LineFile.Read(text, SubjectOf).Lines)
+        {
+            if (subject.Order == InOrder && json["nodes"] is JsonObject places)
+                missing.UnionWith(places.Select(p => p.Key).Where(name => !names.Contains(name)));
+            if (!IsOfMissingNode(subject, json, names))
+                continue;
+            if (subject.Order is InOrder or NodeOrder)
+                missing.Add(subject.Key);
+            else
+                missing.UnionWith(
+                    TwoEnds(json, subject.Order == LineOrder ? Line : Link).Where(e => !names.Contains(e))
+                );
+        }
+        return [.. missing];
+    }
+
+    // The text without what it says about nodes the model does not have (MissingIn).
+    public static string WithoutMissing(string? text, ModelDto model)
+    {
+        var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        var old = LineFile.Read(text, SubjectOf);
+        Dictionary<LineSubject, JsonObject> lines = [];
+        foreach (var (subject, json) in old.Lines)
+        {
+            if (IsOfMissingNode(subject, json, names))
+                continue;
+            if (subject.Order == InOrder && json["nodes"] is JsonObject places)
+            {
+                foreach (var name in places.Select(p => p.Key).Where(name => !names.Contains(name)).ToList())
+                    places.Remove(name);
+                if (places.Count == 0)
+                    continue; // As Write: a container with no place to say is not written
+            }
+            lines[subject] = json;
+        }
+        return LineFile.Write(FileKind, lines, old, KnownProperties);
+    }
+
     public static ModelDto Apply(ModelDto model, string? text)
     {
         var file = LineFile.Read(text, SubjectOf).Lines;

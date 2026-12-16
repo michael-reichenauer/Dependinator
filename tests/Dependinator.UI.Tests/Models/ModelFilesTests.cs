@@ -577,6 +577,40 @@ public class ModelFilesTests
         Assert.Equal([new Pos(3, 4)], applied.Lines[1].SegmentPoints);
     }
 
+    // What the user can look at and remove by hand: the nodes the text says something about
+    // and the model does not have
+    [Fact]
+    public void MissingIn_ShouldNameTheNodesTheModelDoesNotHave_AndWithoutMissingRemoveTheirLines()
+    {
+        var model = Edited();
+        var text =
+            ModelFiles.Of(model).Layout
+            + """
+                {"in":"App","nodes":{"App.Core":[1,1,1,1],"App.Gone":[500,40,200,100]}}
+                {"in":"Gone","nodes":{"Gone.A":[0,0,100,100]}}
+                {"node":"Gone","alias":"Old"}
+                {"node":"Gone.Note","drawn":"note","parent":"Gone","type":"None"}
+                {"line":["App.UI","Other"],"label":"old"}
+                {"link":["App.UI","Gone"],"type":"None"}
+                {"node":"App.Core","alias":"Kept","newer":"a newer version's"}
+                {"newerKind":"kept as it is"}
+
+                """;
+
+        var missing = LayoutFile.MissingIn(text, model);
+        var cleaned = LayoutFile.WithoutMissing(text, model);
+
+        Assert.Equal(["App.Gone", "Gone", "Gone.A", "Gone.Note", "Other"], missing);
+        Assert.Empty(LayoutFile.MissingIn(cleaned, model));
+        Assert.DoesNotContain("Gone", cleaned);
+        Assert.DoesNotContain("Other", cleaned);
+        // What is about code that is there stays as the text has it, a newer version's too
+        Assert.Contains("\"App.Core\":[1,1,1,1]", cleaned);
+        Assert.Contains("\"newer\":\"a newer version's\"", cleaned);
+        Assert.Contains("""{"newerKind":"kept as it is"}""", cleaned);
+        Assert.Equal(cleaned, LayoutFile.WithoutMissing(cleaned, model));
+    }
+
     [Fact]
     public void Of_ShouldKeepWhatIsAboutMissingCode_UntilToldToDropIt()
     {

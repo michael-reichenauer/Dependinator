@@ -181,7 +181,7 @@ Left open:
 
 ## Next
 
-4. **Follow-ups.** A rename guess, a command that lists and clears lines for missing code.
+Phases 1 to 4 are built. Left open is listed per phase.
 
 ## The cloud copy (phase 3, part 1, Dec 16 2026)
 
@@ -236,3 +236,33 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
 - Not tried on real devices from a cloud session. Left open: a branch switch that changes
   neither code nor diagram is noticed only at the next sync; a part stored by an app from
   before the stamp has no branch and is taken without a question.
+
+## Moved and renamed code, and lines about code that is gone (phase 4, Dec 16 2026)
+
+- **The rename guess is made in the refresh, not in the files** (`Modeling/RenameGuess.cs`,
+  called by `ModelService` just before `ClearNotUpdated`): that is the one moment the nodes
+  that go and the nodes that are new are both known, and it works for every model, shared or
+  not. A new node (`Node.AddedStamp` is this parse's stamp) is taken as a node the parse did
+  not give when the two have the same short name and type and no other node of either group
+  has; a container whose own name changed is taken as the old one when all its matched
+  children came from there. Carried over: alias, colors, icon, hidden or dimmed, a
+  container's arrangement, and a node's place when its container is the same or the old
+  one's match. Not carried: bends and labels of lines, rules (a rule about a renamed node
+  shows as unresolved).
+- **For a shared diagram the carried part is written like an edit** (`ModelSharing.MarkCarried`):
+  without that the next sync took the files, which say nothing of the new names, and the
+  carried part was gone again. Not when the files changed since the last sync: a pull or a
+  branch switch brings moved code and its files together, and what the files say about the
+  new nodes is the team's. So the first teammate who opens Dependinator after a rename gets
+  a changed layout file to commit.
+- A guess made in the text of the files was considered and dropped: applied to the text at
+  every sync it has to give the same answer whatever the state of the parse, or the model
+  and the files take turns replacing each other.
+- **Lines about missing code** are listed in the Shared in the Repo dialog
+  (`LayoutFile.MissingIn`, the nodes the layout file names and the model does not have) with
+  "Remove These Lines" (`LayoutFile.WithoutMissing`, `ModelSharing.RemoveMissingCodeAsync`:
+  a change of the file's text alone, the next sync finds model and file in line). The
+  dialog says when the last parse had errors. The rules file is not touched: rules about
+  missing nodes are shown and removed in the Rules panel.
+- Not tried in VS Code from a cloud session.
+

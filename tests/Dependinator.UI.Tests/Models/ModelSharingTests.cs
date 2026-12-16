@@ -171,6 +171,35 @@ public class ModelSharingTests
         Assert.Empty(reloads);
     }
 
+    [Fact]
+    public async Task RemoveMissingCodeAsync_ShouldRemoveTheLinesAboutNodesTheModelDoesNotHave()
+    {
+        model = WithAlias(model, "App.Core", "The core");
+        await SyncAsync();
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Gone\",\"alias\":\"Old\"}\n");
+        await SyncAsync();
+
+        Assert.Equal(["App.Gone"], await sharing.GetMissingCodeAsync(Path));
+        AssertOk(await sharing.RemoveMissingCodeAsync(Path));
+        await SyncAsync();
+
+        Assert.Empty(await sharing.GetMissingCodeAsync(Path));
+        Assert.DoesNotContain("App.Gone", repoFiles!.Value.Layout);
+        Assert.Contains("\"alias\":\"The core\"", repoFiles.Value.Layout);
+        Assert.Empty(reloads);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task GetMissingCodeAsync_ShouldGiveNone_ForAModelThatIsNotShared()
+    {
+        await SyncAsync();
+
+        Assert.Empty(await sharing.GetMissingCodeAsync(Path));
+        AssertError(await sharing.RemoveMissingCodeAsync(Path));
+    }
+
     // A refresh gave a moved node what the user had set on the old one (RenameGuess): the
     // files say it under the new name from then on, like an edit
     [Fact]

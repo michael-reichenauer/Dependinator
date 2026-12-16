@@ -91,6 +91,13 @@ interface IModelSharing
 
     Task SetChoiceAsync(string path, SharingChoice choice);
 
+    // The nodes the shared layout file says something about and the model does not have
+    // (LayoutFile.MissingIn); none for a model that is not shared.
+    Task<IReadOnlyList<string>> GetMissingCodeAsync(string path);
+
+    // Removes from the shared layout file what it says about such nodes.
+    Task<Result> RemoveMissingCodeAsync(string path);
+
     // The branch and commit of the repo the model is in; RepoHead.None for a model outside a
     // repo. An error when it could not be read: that is not "in no repo".
     Task<Result<RepoHead>> GetHeadAsync(string path);
@@ -329,6 +336,51 @@ class ModelSharing(
             (syncedFiles, syncedModelFiles, syncedPath) = (files, files, path);
             SetState(StateOf(found, SharingStatus.Shared) with { HasTeamFiles = true });
             return Result.Ok;
+        }
+        catch (Exception e)
+        {
+            // In VS Code a lost call to the language server throws
+            return new Error("The language server could not be reached.", e);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<string>> GetMissingCodeAsync(string path)
+    {
+        if (!CanBeShared(path) || State.Status != SharingStatus.Shared)
+            return [];
+        try
+        {
+            if (await ReadFilesAsync(path) is not Found(var found, _) || !found.IsShared || !IsOpen(path))
+                return [];
+            return LayoutFile.MissingIn(found.Layout, Capture(isSyncOfEdits: false).Model);
+        }
+        catch (Exception)
+        {
+            return []; // A lost call to the language server: nothing to show
+        }
+    }
+
+    public async Task<Result> RemoveMissingCodeAsync(string path)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (!CanBeShared(path) || State.Status != SharingStatus.Shared)
+                return new Error("This diagram is not shared in the repo.");
+            var readResult = await ReadFilesAsync(path);
+            if (readResult is not Found(var found, _))
+                return readResult.Error;
+            if (!found.IsShared || !IsOpen(path))
+                return new Error("This diagram is not shared in the repo.");
+
+            // Only the file changes: the model says nothing about nodes it does not have, so
+            // the next sync finds the two in line as before
+            var layout = LayoutFile.WithoutMissing(found.Layout, Capture(isSyncOfEdits: false).Model);
+            return await modelFilesService.WriteAsync(path, found.Rules ?? "", layout);
         }
         catch (Exception e)
         {

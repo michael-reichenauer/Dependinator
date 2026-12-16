@@ -201,7 +201,11 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   dialog; the ui rules, "Cloud sync"). Part 2 (Dec 16): a snapshot and the edits name their
   branch, the browser app shows which branch and commit its picture is of, and VS Code holds
   back edits made on another branch until the user takes them (only for a diagram shared in
-  the repo; cannot be tried in a cloud session). Decided: one line per arranged container, hidden nodes shared, rules
+  the repo; cannot be tried in a cloud session). Phase 4 (Dec 16): a refresh carries the
+  user's part of a node over to the node its code was moved or renamed to (`RenameGuess`,
+  for every model), and the sharing dialog lists and removes the layout file's lines about
+  code that is gone. Left: line bends and labels and rules of renamed nodes, the workspace
+  model reading its sources' layout files. Decided: one line per arranged container, hidden nodes shared, rules
   in a file of their own, no backward compatibility.
 - **AI bulk review** of all or selected open cycles, each answer still signed off by the user.
   Settle first: a cost and time estimate (cents and up to a minute per cycle, ~2 at a time), the

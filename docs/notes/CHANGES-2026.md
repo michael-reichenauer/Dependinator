@@ -784,6 +784,11 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   layout go both ways and are merged line by line, so an edit in the browser app and one in
   VS Code both stay. The "Sync Conflict" dialog, the content hash baselines and the
   `HasUserEdits` mark are gone (`AppCloudSyncService.SyncModelAsync`, `CloudSyncMark`).
+- **Moved and renamed code keeps its look (Dec 16).** A refresh guesses which new node is
+  one that is gone (same short name and type, a renamed namespace by its children) and
+  carries the alias, colors, icon, visibility and arrangement over (`RenameGuess`). The
+  Shared in the Repo dialog lists the layout file's lines about code that is gone and
+  removes them on request.
 - **Branches in cloud sync (Dec 16).** The cloud copy names the branch and commit it was
   parsed from, and the browser app's sync menu says which code its picture is of. Edits made
   of another branch than the one checked out are not written into a shared diagram's files

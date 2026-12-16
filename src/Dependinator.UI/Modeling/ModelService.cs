@@ -129,7 +129,17 @@ interface IModelService
 
     // Shared: use the files the repo has; Personal: keep the diagram to this device.
     Task SetSharingChoiceAsync(SharingChoice choice);
+
+    // What the open model's shared layout file says about code the model does not have.
+    Task<MissingCode> GetSharedMissingCodeAsync();
+
+    // Removes that from the file.
+    Task<Result> RemoveSharedMissingCodeAsync();
 }
+
+// The nodes a shared layout file has lines about and the model does not have. IsParsedClean:
+// the model is all of a parse without errors, so they are not just code that did not compile.
+record MissingCode(IReadOnlyList<string> Names, bool IsParsedClean);
 
 // What a change to the open model's saved content moves: a save request or a model load (Saves,
 // bumped after the change), or another model. Read before the content, so content read after
@@ -1306,6 +1316,21 @@ class ModelService : IModelService, IDisposable
         var path = modelMgr.ModelPath;
         Result result = new Error("Another model was opened.");
         await InRefreshGateAsync(path, async () => result = await sharing.ShareAsync(path));
+        return result;
+    }
+
+    public async Task<MissingCode> GetSharedMissingCodeAsync() =>
+        new(await sharing.GetMissingCodeAsync(modelMgr.ModelPath), isParsedClean);
+
+    public async Task<Result> RemoveSharedMissingCodeAsync()
+    {
+        var path = modelMgr.ModelPath;
+        Result result = new Error("Another model was opened.");
+        await InRefreshGateAsync(path, async () =>
+        {
+            result = await sharing.RemoveMissingCodeAsync(path);
+            await SyncSharedFilesInGateAsync(path);
+        });
         return result;
     }
 
