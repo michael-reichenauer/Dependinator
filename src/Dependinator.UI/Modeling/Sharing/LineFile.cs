@@ -113,6 +113,38 @@ static class LineFile
         return text.ToString();
     }
 
+    // One text of three: what both sides started from (origin), this side's text and the other
+    // side's. Each thing is as this side has it where this side changed it (or removed it), and
+    // as the other side has it elsewhere, so neither side's changes to different things are lost.
+    public static string Merge(
+        string fileKind,
+        string? origin,
+        string ours,
+        string theirs,
+        Func<JsonObject, LineSubject?> subjectOf
+    )
+    {
+        var originLines = Read(origin, subjectOf);
+        var ourLines = Read(ours, subjectOf);
+        var theirLines = Read(theirs, subjectOf);
+
+        var merged = new Dictionary<LineSubject, JsonObject>();
+        foreach (var subject in ourLines.Lines.Keys.Union(theirLines.Lines.Keys))
+        {
+            var ourLine = ourLines.Lines.GetValueOrDefault(subject);
+            var isOursChanged = !IsSame(ourLine, originLines.Lines.GetValueOrDefault(subject));
+            if ((isOursChanged ? ourLine : theirLines.Lines.GetValueOrDefault(subject)) is { } line)
+                merged[subject] = line;
+        }
+
+        var unknown = new FileLines();
+        unknown.Unknown.AddRange(ourLines.Unknown.Union(theirLines.Unknown));
+        return Write(fileKind, merged, unknown, new HashSet<string>());
+    }
+
+    static bool IsSame(JsonObject? line1, JsonObject? line2) =>
+        line1?.ToJsonString(jsonOptions) == line2?.ToJsonString(jsonOptions);
+
     static JsonObject? Parse(string line)
     {
         if (!line.StartsWith('{'))

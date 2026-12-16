@@ -24,8 +24,7 @@ The design with its trade-offs is https://claude.ai/artifact/Xz9ESSxw857qJ5jq4UY
 
 ## Phase 1 (built, Dec 16 2026): the texts
 
-`src/Dependinator.UI/Modeling/Sharing/`. Nothing in the app uses it yet: a model is saved and
-synced as before.
+`src/Dependinator.UI/Modeling/Sharing/`: the two texts of a model and what they do to one.
 
 - `ModelFiles.Of(modelDto, previous, keepMissing)` gives the two texts of a model, and
   `files.ApplyTo(modelDto)` gives a model the user's part of the texts in place of its own. Both
@@ -77,27 +76,99 @@ What to know before building on it:
 - Measured on the demo (12,865 nodes, server): 29 ms to write, 54 ms to apply. The browser app
   is about 10 times slower.
 
-Known and left for phase 2 (found in review, they need changes to the app itself):
+## Phase 2 (built, Dec 16 2026): the files in the repo
 
-- **A bent line in a container nobody arranged.** The bends are shared, the places of the nodes
-  are not (bending a line does not set `IsChildrenLayoutCustomized`), so a teammate whose layout
-  differs (another density setting or layout version) gets the bends beside other places. Mark
-  the container arranged when a line in it is bent, or write its places with the line.
-- **Two branches that each draw a note** get the same generated name ("Note 1",
-  `DiagramPlacement.UniqueShortName`), and after a merge the last line wins: one note is lost
-  without a word. Drawn nodes need names that cannot collide (a short random part) before the
-  files are shared.
+A model that is parsed from a workspace in a git repo can be shared. Nothing is written until
+the user says so.
+
+- **Where the files are read and written:** Core's `[Rpc] IModelFilesService`
+  (`ModelFilesService`), in the language server for VS Code and in the web host itself. The
+  repo root is the folder with `.git` at or above the model's folder (it can be above the
+  workspace folder), the files are `.dependinator/<name>.rules` and `.layout`, and the name is
+  the model's place in the repo: `App` for `App.sln` at the root, `infra.main` for
+  `infra/main.bicep`, `workspace` for the workspace model. An `.sln` and its `.slnx` share
+  their files. A write is a temp file moved in place, leaves a file with the same text alone,
+  and adds the folder's `.gitattributes` (`*.rules` and `*.layout`: `text eol=lf merge=union`)
+  when there is none. A read gives LF line ends whatever the checkout made of them.
+- **Keeping the model and the files the same:** `Modeling/Sharing/ModelSharing.cs`
+  (`IModelSharing.SyncAsync`), called by `ModelService` only when no parse is changing the
+  model: after opening a saved model (before the cloud check and the parse), after each parse
+  (a branch switch changes the code and the files, and a first clone has the files before the
+  model), after a cloud pull replaced the model, half a second after an edit of the user's
+  (`TriggerSave` marks it, the debounced `Save` starts the sync), and when the files changed.
+  - No edit since the last sync: what the files say that the model does not is given to the
+    model. It is reloaded from its own saved form with the texts applied (`ModelFiles.ApplyTo`,
+    then `LoadCachedModelDataAsync`, as a cloud pull does), marked `HasUserEdits` so the cloud
+    copy gets the team's change.
+  - An edit since the last sync: the model's texts are written. If the files changed too since
+    the last sync (a pull the watcher has not reported yet), the three texts are merged line by
+    line first (`ModelFiles.MergedWith`: this side where it changed a thing, the other side
+    elsewhere), written, and given to the model.
+  - `syncedFiles` and `syncedModelFiles` remember the files and the model's texts at the last
+    sync. They differ for a file the app did not write as it is (a `merge=union` merge left a
+    thing twice): such a file is applied once and not again until either changes, and the
+    user's next edit writes it in order.
+  - Lines about code the model does not have are dropped only when an edit is written and the
+    model is all of a parse without errors (`ModelService.isParsedClean`: not a saved model
+    that was not parsed yet, not a parse with `ParseProblems`).
+- **When the files changed:** in VS Code the extension watches `**/.dependinator/*.{rules,layout}`
+  and posts `ui/modelFilesChanged` (500 ms after the last event); the web host has no watcher,
+  so `SharingIndicator` asks every 2 s whether the files are as they were
+  (`SyncSharedFilesIfChangedAsync`, one read and a text compare). The app's own writes come
+  back the same way and say nothing new.
+- **The user's choice** is per model and device (`Config.SharingChoices`): undecided, shared or
+  personal. `SharingState.Status`:
+  - `NotShared`: the repo has no files of the model (on this branch). Once the model has
+    something to share (`HasOwnContent`), the app bar shows `SharingIndicator`, which opens
+    `SharingDialog` ("Share in the Repo", "Keep It Personal", "Not Now"); the Export menu has
+    "Share Diagram in the Repo …" always.
+  - `Shared`: the user shared it, or the files were there and the model had nothing of its own
+    (a fresh clone joins without a question).
+  - `TeamFilesWaiting`: the files arrived beside a diagram the user arranged another way. The
+    dialog opens by itself, once: use the team's, keep mine personal, or replace the team's
+    with mine. Nothing is read or written until the user says.
+  - `Personal`: nothing is read or written; the dialog (from the menu) leads back.
+- A branch without the files (main, before the pull request that shares the diagram is merged)
+  is `NotShared`: an edit there does not add the files. Back on the branch with the files they
+  are applied again, and what was arranged meanwhile is replaced.
+- **A bent line brings its container's places.** `LayoutFile.Write` writes the `in` line of a
+  container that has a line the user bent, also when nobody arranged the container: a teammate
+  whose layout places the nodes another way would get the bends beside them.
+- **A zone's name has a random part** in a model that can be shared (`DiagramPlacement.
+  RandomShortName`, "Zone 3f9a2c"; its label is the alias): on two branches the first free name
+  is the same one, and after a merge the two zones would be one.
+
+What to know:
+
+- **GitHub's merge button does not use `merge=union`** (checked Dec 16 2026: no official
+  statement, but https://github.com/orgs/community/discussions/9288 asks for it, and GitLab
+  and Bitbucket have the same request open). A pull request whose branch and base both
+  changed the same lines of a file shows a conflict on GitHub, although `git merge` on a
+  machine resolves it. Changes to different lines merge everywhere.
+- The dev host's own models are in this repo: sharing one there writes `.dependinator/` here.
+  The e2e test (`ShareInRepoTests`) shares the sample Bicep deployment and removes its files.
+- In a cloud session the dev host's model paths are `/workspaces/Dependinator/...` while its
+  workspace folder is the real path, so a model is "not in the workspace" and cannot be
+  shared: bind-mount the repo at `/workspaces/Dependinator` and start the host from there.
+- Not tried in VS Code (a cloud session cannot run it): the watcher message, a branch switch,
+  a merge.
+
+Left open:
+
+- **A note or a drawn node with the same name on two branches** is one node after a merge (the
+  last line wins). Their names are what the user sees and types (a note's id, a node's name),
+  so a random part does not fit them; only zones got one.
+- A change of the files that arrives in the middle of a drag reloads the model under it.
+- Lines whose automatic bends were dropped when a container was arranged anew stay straight
+  until they are routed again (`LineRoutes`).
+- The workspace model has its own files (`workspace.*`), but does not read the layout files
+  of its sources' own models yet (it still takes their saved models, `SourceLayout`).
+- A failed read or write is reported at every try (a language server that is down, at every edit).
+- The cloud copy of a shared model is still the whole document: an edit on another device is
+  pulled, then written to the files; both changed is the cloud sync's conflict dialog. Phase 3.
 
 ## Next
 
-2. **Files in the repo.** "Share this diagram in the repo", the indicator and the one-time
-   question, writing through the language server and the web host (atomic), a file watcher
-   (apply after a drag ends, and after the parse a branch switch triggers), `.gitattributes`
-   with `merge=union`, the personal mode's setting and the question when the team's files
-   arrive beside a personal diagram. Check how GitHub's merge button treats `merge=union`.
-   A workspace model's files are `workspace.rules` and `workspace.layout`, and it reads the
-   layout files of its sources' own models for a source it has no layout for (if that stays
-   simple).
 3. **Cloud sync in three parts** (parsed snapshot, rules, layout, with the branch): VS Code
    sends all and takes rules and layout, the browser takes all and sends rules and layout,
    later edit wins per line. The API changes, and `HasUserEdits` and the structure hash go or

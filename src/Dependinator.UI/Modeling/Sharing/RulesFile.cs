@@ -74,6 +74,10 @@ static class RulesFile
         return LineFile.Write(FileKind, lines, LineFile.Read(previous, SubjectOf), KnownProperties);
     }
 
+    // See LineFile.Merge
+    public static string Merge(string? origin, string ours, string theirs) =>
+        LineFile.Merge(FileKind, origin, ours, theirs, SubjectOf);
+
     // The model with the decisions of the text in place of its own.
     public static ModelDto Apply(ModelDto model, string? text)
     {

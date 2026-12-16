@@ -58,6 +58,9 @@ class VsCodeReceiveService : IVsCodeReceiveService
                 if (IsSourceOfModel(message))
                     modelService.MarkSourceChanged();
                 break;
+            case "ui/modelFilesChanged": // A shared diagram's files in .dependinator/ (a pull, a branch)
+                await modelService.SyncSharedFilesAsync();
+                break;
             case "ui/search":
                 applicationEvents.TriggerSearchRequested(); // The "Dependinator: Search Nodes" command
                 break;

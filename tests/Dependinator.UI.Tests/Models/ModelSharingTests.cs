@@ -1,0 +1,408 @@
+using Dependinator.Core.Shared;
+using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Models;
+using Dependinator.UI.Modeling.Sharing;
+using Dependinator.UI.Shared;
+using Dependinator.UI.Shared.Types;
+
+namespace Dependinator.UI.Tests.Models;
+
+// A model and its files in the repo are kept the same: what the files say goes into the model,
+// and an edit of the user's into the files.
+public class ModelSharingTests
+{
+    const string Path = "/work/App.slnx";
+
+    // The repo's files, the device's config and the open model (as it is saved)
+    (string Rules, string Layout)? repoFiles;
+    bool isInRepo = true;
+    int writeCount;
+    readonly Config config = new();
+    ModelDto model = Parsed();
+    string openPath = Path;
+    readonly List<ModelDto> reloads = [];
+    readonly List<string> errors = [];
+    readonly ModelSharing sharing;
+
+    public ModelSharingTests()
+    {
+        var files = new Mock<IModelFilesService>();
+        files
+            .Setup(f => f.ReadAsync(Path))
+            .ReturnsAsync(() =>
+                (Result<SharedModelFiles>)
+                    new SharedModelFiles(
+                        isInRepo,
+                        ".dependinator/App.rules",
+                        ".dependinator/App.layout",
+                        repoFiles?.Rules,
+                        repoFiles?.Layout
+                    )
+            );
+        files
+            .Setup(f => f.WriteAsync(Path, It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(
+                (string _, string rules, string layout) =>
+                {
+                    repoFiles = (rules, layout);
+                    writeCount++;
+                    return Result.Ok;
+                }
+            );
+
+        var liveModel = new Mock<IModel>();
+        liveModel.Setup(m => m.SerializeToDto()).Returns(() => model);
+        var modelMgr = new Mock<IModelMgr>();
+        modelMgr.SetupGet(m => m.ModelPath).Returns(() => openPath);
+        modelMgr.Setup(m => m.UseModel()).Returns(liveModel.Object);
+
+        var modelList = new Mock<IModelListService>();
+        modelList.SetupGet(m => m.HasWorkspace).Returns(true);
+        modelList.Setup(m => m.IsLocalPath(Path)).Returns(true);
+
+        var configService = new Mock<IConfigService>();
+        configService.Setup(c => c.GetAsync()).ReturnsAsync(config);
+        configService
+            .Setup(c => c.SetAsync(It.IsAny<Action<Config>>()))
+            .Returns(
+                (Action<Config> update) =>
+                {
+                    update(config);
+                    return Task.CompletedTask;
+                }
+            );
+
+        var events = new Mock<IApplicationEvents>();
+        events
+            .Setup(e => e.TriggerErrorReported(It.IsAny<string>(), It.IsAny<ErrorAction?>()))
+            .Callback((string message, ErrorAction? _) => errors.Add(message));
+
+        sharing = new ModelSharing(
+            files.Object,
+            modelMgr.Object,
+            modelList.Object,
+            configService.Object,
+            events.Object
+        );
+    }
+
+    Task SyncAsync(bool canDropMissing = false) => sharing.SyncAsync(Path, canDropMissing, reloaded =>
+        {
+            model = reloaded;
+            reloads.Add(reloaded);
+            return Task.CompletedTask;
+        });
+
+    // The user changes the open model
+    void Edit(Func<ModelDto, ModelDto> edit)
+    {
+        model = edit(model);
+        sharing.MarkEdited();
+    }
+
+    // A teammate's change arrives in the repo's files (a pull)
+    void Pull(Func<ModelDto, ModelDto> teammatesEdit)
+    {
+        var theirs = ModelFiles.Of(
+            teammatesEdit(new ModelFiles(repoFiles!.Value.Rules, repoFiles.Value.Layout).ApplyTo(Parsed()))
+        );
+        repoFiles = (theirs.Rules, theirs.Layout);
+    }
+
+    async Task ShareAsync()
+    {
+        AssertOk(await sharing.ShareAsync(Path));
+        writeCount = 0;
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldWriteNothing_WhenTheModelIsNotShared()
+    {
+        await SyncAsync();
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync();
+
+        Assert.Equal(SharingStatus.NotShared, sharing.State.Status);
+        Assert.Equal(".dependinator/App.layout", sharing.State.LayoutName);
+        Assert.False(sharing.IsWritePending);
+        Assert.Null(repoFiles);
+        Assert.Empty(reloads);
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldBeUnavailable_WhenTheModelIsInNoRepo()
+    {
+        isInRepo = false;
+
+        await SyncAsync();
+
+        Assert.Equal(SharingStatus.Unavailable, sharing.State.Status);
+        AssertError(await sharing.ShareAsync(Path));
+    }
+
+    [Fact]
+    public async Task ShareAsync_ShouldWriteTheModelsFiles_AndRememberTheChoice()
+    {
+        model = WithAlias(model, "App.Core", "The core");
+        await SyncAsync();
+
+        AssertOk(await sharing.ShareAsync(Path));
+
+        Assert.Equal(SharingStatus.Shared, sharing.State.Status);
+        Assert.Contains("\"alias\":\"The core\"", repoFiles!.Value.Layout);
+        Assert.Equal(SharingChoice.Shared, config.SharingChoices[Path]);
+        Assert.Empty(reloads);
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldWriteTheUsersEdit_AndLeaveTheModel()
+    {
+        await ShareAsync();
+
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        Assert.True(sharing.IsWritePending);
+        await SyncAsync();
+
+        Assert.Contains("\"alias\":\"The core\"", repoFiles!.Value.Layout);
+        Assert.Equal(1, writeCount);
+        Assert.False(sharing.IsWritePending);
+        Assert.Empty(reloads);
+    }
+
+    // A parse, a layout the app made: the files change only for what the user did
+    [Fact]
+    public async Task SyncAsync_ShouldNotWrite_WhenTheUserEditedNothing()
+    {
+        await ShareAsync();
+
+        model = model with { Nodes = [.. model.Nodes, Node("App.New", "App", new Rect(1, 2, 3, 4))] };
+        await SyncAsync();
+
+        Assert.Equal(0, writeCount);
+        Assert.Empty(reloads);
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldGiveTheModelWhatATeammateChanged()
+    {
+        await ShareAsync();
+
+        Pull(m => WithAlias(m, "App.UI", "The screens"));
+        await SyncAsync();
+
+        var reloaded = Assert.Single(reloads);
+        Assert.Equal("The screens", reloaded.Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.True(reloaded.HasUserEdits); // The cloud copy is to get it too
+        Assert.Equal(0, writeCount);
+
+        // In line now: nothing more to do
+        await SyncAsync();
+        Assert.Single(reloads);
+    }
+
+    // The user's edit and a pull that the file watcher has not reported yet: both are kept
+    [Fact]
+    public async Task SyncAsync_ShouldMergeTheUsersEditWithWhatTheFilesGotMeanwhile()
+    {
+        await ShareAsync();
+
+        Pull(m => WithAlias(m, "App.UI", "The screens"));
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync();
+
+        Assert.Contains("\"alias\":\"The core\"", repoFiles!.Value.Layout);
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles.Value.Layout);
+        var reloaded = Assert.Single(reloads);
+        Assert.Equal("The screens", reloaded.Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.Equal("The core", reloaded.Nodes.Single(n => n.Name == "App.Core").Alias);
+    }
+
+    // A fresh clone: the files are there before the user did anything to the model
+    [Fact]
+    public async Task SyncAsync_ShouldUseTheTeamsFiles_WhenTheModelHasNothingOfItsOwn()
+    {
+        var theirs = ModelFiles.Of(WithAlias(Parsed(), "App.UI", "The screens"));
+        repoFiles = (theirs.Rules, theirs.Layout);
+
+        await SyncAsync();
+
+        Assert.Equal(SharingStatus.Shared, sharing.State.Status);
+        Assert.Equal("The screens", Assert.Single(reloads).Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.Equal(SharingChoice.Shared, config.SharingChoices[Path]);
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldAskFirst_WhenTheTeamsFilesArriveBesideTheUsersOwnDiagram()
+    {
+        model = WithAlias(model, "App.Core", "My core");
+        var theirs = ModelFiles.Of(WithAlias(Parsed(), "App.UI", "The screens"));
+        repoFiles = (theirs.Rules, theirs.Layout);
+
+        await SyncAsync();
+        Edit(m => WithAlias(m, "App.Shared", "Mine too"));
+        await SyncAsync();
+
+        Assert.Equal(SharingStatus.TeamFilesWaiting, sharing.State.Status);
+        Assert.Empty(reloads);
+        Assert.Equal(0, writeCount);
+
+        // "Use the team's diagram"
+        await sharing.SetChoiceAsync(Path, SharingChoice.Shared);
+        await SyncAsync();
+
+        Assert.Equal(SharingStatus.Shared, sharing.State.Status);
+        var reloaded = Assert.Single(reloads);
+        Assert.Equal("The screens", reloaded.Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.Null(reloaded.Nodes.Single(n => n.Name == "App.Core").Alias);
+        Assert.Equal(0, writeCount);
+    }
+
+    [Fact]
+    public async Task ShareAsync_ShouldReplaceTheTeamsFilesWithTheUsersDiagram()
+    {
+        model = WithAlias(model, "App.Core", "My core");
+        var theirs = ModelFiles.Of(WithAlias(Parsed(), "App.UI", "The screens"));
+        repoFiles = (theirs.Rules, theirs.Layout);
+        await SyncAsync();
+
+        AssertOk(await sharing.ShareAsync(Path));
+
+        Assert.Contains("\"alias\":\"My core\"", repoFiles!.Value.Layout);
+        Assert.DoesNotContain("The screens", repoFiles.Value.Layout);
+        Assert.Equal(SharingStatus.Shared, sharing.State.Status);
+        Assert.Empty(reloads);
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldLeaveTheFilesAndTheModel_WhenTheDiagramIsPersonal()
+    {
+        var theirs = ModelFiles.Of(WithAlias(Parsed(), "App.UI", "The screens"));
+        repoFiles = (theirs.Rules, theirs.Layout);
+        await sharing.SetChoiceAsync(Path, SharingChoice.Personal);
+
+        await SyncAsync();
+        Edit(m => WithAlias(m, "App.Core", "My core"));
+        await SyncAsync();
+
+        Assert.Equal(
+            new SharingState(SharingStatus.Personal, ".dependinator/App.rules", ".dependinator/App.layout", true),
+            sharing.State
+        );
+        Assert.Empty(reloads);
+        Assert.Equal(0, writeCount);
+    }
+
+    // A branch without the files (main, before the pull request that shares the diagram is
+    // merged): an edit there must not add them
+    [Fact]
+    public async Task SyncAsync_ShouldNotWriteTheFilesAgain_WhenTheBranchHasNone()
+    {
+        await ShareAsync();
+        repoFiles = null;
+
+        await SyncAsync();
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync();
+
+        Assert.Equal(SharingStatus.NotShared, sharing.State.Status);
+        Assert.Null(repoFiles);
+    }
+
+    // What the files say about code the model does not have is kept until the model is all of
+    // a parse without errors, and the user edits it
+    [Fact]
+    public async Task SyncAsync_ShouldDropLinesOfMissingCode_OnlyWhenTheModelIsAllOfACleanParse()
+    {
+        var theirs = ModelFiles.Of(
+            WithAlias(Parsed() with { Nodes = [.. Parsed().Nodes, Node("App.Gone", "App")] }, "App.Gone", "Was here")
+        );
+        repoFiles = (theirs.Rules, theirs.Layout);
+        await SyncAsync();
+        Assert.Equal(SharingStatus.Shared, sharing.State.Status);
+
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync(canDropMissing: false);
+        Assert.Contains("Was here", repoFiles!.Value.Layout);
+
+        await SyncAsync(canDropMissing: true); // No edit: nothing is written
+        Assert.Contains("Was here", repoFiles.Value.Layout);
+
+        Edit(m => WithAlias(m, "App.UI", "The screens"));
+        await SyncAsync(canDropMissing: true);
+        Assert.DoesNotContain("Was here", repoFiles.Value.Layout);
+        Assert.Contains("The core", repoFiles.Value.Layout);
+        Assert.Empty(reloads);
+    }
+
+    // A merge can leave a thing twice (the last line wins): such a file is applied once, and
+    // rewritten with the user's next edit
+    [Fact]
+    public async Task SyncAsync_ShouldApplyAMergedFileOnce()
+    {
+        await ShareAsync();
+        var layout =
+            repoFiles!.Value.Layout
+            + """{"node":"App.UI","alias":"First"}"""
+            + "\n"
+            + """{"node":"App.UI","alias":"Second"}"""
+            + "\n";
+        repoFiles = (repoFiles.Value.Rules, layout);
+
+        await SyncAsync();
+        await SyncAsync();
+
+        Assert.Equal("Second", Assert.Single(reloads).Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.Equal(layout, repoFiles.Value.Layout);
+
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync();
+
+        Assert.DoesNotContain("First", repoFiles.Value.Layout);
+        Assert.Contains("Second", repoFiles.Value.Layout);
+        Assert.Single(reloads);
+    }
+
+    [Fact]
+    public async Task SyncAsync_ShouldDoNothing_WhenAnotherModelIsOpen()
+    {
+        await ShareAsync();
+        Pull(m => WithAlias(m, "App.UI", "The screens"));
+        openPath = "/work/Other.slnx";
+
+        await SyncAsync();
+
+        Assert.Empty(reloads);
+        Assert.Empty(errors);
+    }
+
+    static ModelDto WithAlias(ModelDto model, string nodeName, string alias) =>
+        model with
+        {
+            Nodes = [.. model.Nodes.Select(n => n.Name == nodeName ? n with { Alias = alias } : n)],
+        };
+
+    static NodeDto Node(string name, string parent, Rect? boundary = null, string type = "Namespace") =>
+        new()
+        {
+            Name = name,
+            ParentName = parent,
+            Type = type,
+            Boundary = boundary,
+        };
+
+    static ModelDto Parsed() =>
+        new()
+        {
+            Name = Path,
+            LayoutVersion = 4,
+            Nodes =
+            [
+                Node("", "", type: "Root"),
+                Node("App", "", new Rect(0, 0, 1000, 800), "Solution"),
+                Node("App.Core", "App", new Rect(60, 60, 100, 100)),
+                Node("App.UI", "App", new Rect(220, 60, 100, 100)),
+                Node("App.Shared", "App", new Rect(380, 60, 100, 100)),
+            ],
+            Links = [new LinkDto("App.UI", "App.Core", "Namespace")],
+        };
+}

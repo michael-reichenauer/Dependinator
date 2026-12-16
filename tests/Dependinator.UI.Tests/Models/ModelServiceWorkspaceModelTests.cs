@@ -96,7 +96,8 @@ public class ModelServiceWorkspaceModelTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<ICloudCopyCheck>()
+            Mock.Of<ICloudCopyCheck>(),
+            Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
         );
 
     [Fact]

@@ -277,11 +277,33 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
     watcher.onDidChange(uri => onFileEvent(uri, false));
     watcher.onDidDelete(uri => onFileEvent(uri, true));
 
+    // The files of a diagram that is shared through the repo (its layout and rules): a pull, a
+    // branch switch or a teammate's commit changes them, and the UI then brings the diagram in
+    // line, whether automatic refresh is on or not (it is no parse). The UI's own writes come
+    // back here too; it sees that they say nothing new.
+    const modelFilesWatcher = vscode.workspace.createFileSystemWatcher("**/.dependinator/*.{rules,layout}");
+    let modelFilesTimer: ReturnType<typeof setTimeout> | undefined;
+    const onModelFilesEvent = (): void => {
+        if (modelFilesTimer)
+            clearTimeout(modelFilesTimer);
+        // A checkout writes the files one after the other
+        modelFilesTimer = setTimeout(() => {
+            modelFilesTimer = undefined;
+            panel.webview.postMessage({ type: "ui/modelFilesChanged", message: "" });
+        }, 500);
+    };
+    modelFilesWatcher.onDidCreate(onModelFilesEvent);
+    modelFilesWatcher.onDidChange(onModelFilesEvent);
+    modelFilesWatcher.onDidDelete(onModelFilesEvent);
+
     return new vscode.Disposable(() => {
         if (pendingTimer)
             clearTimeout(pendingTimer);
+        if (modelFilesTimer)
+            clearTimeout(modelFilesTimer);
         configListener.dispose();
         watcher.dispose();
+        modelFilesWatcher.dispose();
     });
 }
 

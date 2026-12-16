@@ -112,6 +112,9 @@ class WorkspaceFileService : IWorkspaceFileService
         return Result.Catch(() => File.ReadAllText(fullPath));
     }
 
+    // Whether a full path is in one of the workspace folders.
+    internal bool IsInWorkspace(string fullPath) => rootPaths.Any(root => IsInside(fullPath, root));
+
     static bool IsInside(string fullPath, string root)
     {
         var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;

@@ -772,7 +772,12 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
 - **The user's part of a model as two texts (Dec 16).** The first step towards sharing a diagram
   through the repo (`docs/notes/MODEL-FILES.md`): `ModelFiles` writes what people decided as a
   rules text and a layout text, one sorted JSON line per subject so that a git merge cannot
-  break them, and applies them to a model made from the code alone. Not used by the app yet.
+  break them, and applies them to a model made from the code alone.
+- **Share a diagram through the repo (Dec 16).** "Share in the Repo" (Export menu, and an app bar
+  indicator once a diagram has something to share) keeps a model's layout and rules as two
+  files in `.dependinator/` at the repo root (`ModelSharing`, Core's `IModelFilesService`):
+  written with every edit, read again when a pull or a branch switch changes them. A diagram
+  can stay personal, and the app asks when the team's files arrive beside one the user arranged.
 - **Model handling.**
   - Saves are debounced and model locking lives in `ModelMgr` (Mar).
   - New empty model, delete model and reload (Jul).

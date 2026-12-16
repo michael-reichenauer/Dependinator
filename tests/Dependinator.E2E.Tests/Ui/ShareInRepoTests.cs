@@ -1,0 +1,100 @@
+using System.Text.Json;
+using Dependinator.E2E.Tests.Shared;
+using Microsoft.Playwright;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Dependinator.E2E.Tests.Ui;
+
+// A diagram shared through its repo (docs/notes/MODEL-FILES.md): its layout and rules are two
+// files in `.dependinator/` at the repo root, written with the user's edits and read again when
+// they change. Uses the sample Bicep deployment, whose repo is this one (the Blazor Server
+// host's workspace folder), and removes the files it wrote.
+public class ShareInRepoTests(ITestOutputHelper output) : E2ETestBase(output)
+{
+    const string FilesName = "tests.Dependinator.Bicep.Tests.Samples.main";
+
+    [E2EFact]
+    public async Task Share_ShouldWriteTheDiagramsFiles_AndFollowThemWhenTheyChange()
+    {
+        var folder = Path.Combine(RepoRoot(), ".dependinator");
+        var hadFolder = Directory.Exists(folder);
+        var layoutPath = Path.Combine(folder, $"{FilesName}.layout");
+        var rulesPath = Path.Combine(folder, $"{FilesName}.rules");
+        Remove(layoutPath, rulesPath);
+        try
+        {
+            await App.GotoMainPageAsync();
+            await App.WaitForModelRenderedAsync();
+            await App.OpenSubMenuItemAsync("menu-models", "menu-new-model");
+            await App.MenuItem("menu-model-item").Filter(new() { HasText = "main.bicep" }).ClickAsync();
+            await Expect(App.Node("main.bicep")).ToBeVisibleAsync(new() { Timeout = 60_000 });
+
+            // Nothing is written until the user shares the diagram
+            Assert.False(File.Exists(layoutPath));
+            await Page.Mouse.MoveAsync(640, 400);
+            ILocator shareItem = await App.OpenSubMenuItemAsync("menu-export", "menu-share-in-repo");
+            await Expect(shareItem).ToContainTextAsync("Share Diagram in the Repo");
+            await shareItem.ClickAsync();
+            await Expect(Page.GetByTestId("sharing-files")).ToContainTextAsync($".dependinator/{FilesName}.layout");
+            await Page.GetByTestId("sharing-share").ClickAsync();
+            await Expect(Page.GetByTestId("sharing-title")).Not.ToBeVisibleAsync();
+            await WaitForAsync(() => File.Exists(layoutPath) && File.Exists(rulesPath));
+            Assert.Contains("merge=union", File.ReadAllText(Path.Combine(folder, ".gitattributes")));
+
+            // An edit of the user's is written to the layout file
+            await App.EnableEditModeAsync();
+            await App.SelectNodeByFullNameAsync("main.bicep");
+            await App.ClickNodeMenuItemAsync("node-menu-alias");
+            ILocator aliasField = Page.GetByTestId("node-alias-text");
+            await Expect(aliasField).ToBeVisibleAsync();
+            await App.FillReliablyAsync(aliasField, "The shop");
+            await Page.GetByTestId("node-alias-save").ClickAsync();
+            await Expect(App.NodeLabel("The shop")).ToBeVisibleAsync();
+            await WaitForAsync(() => File.ReadAllText(layoutPath).Contains("\"alias\":\"The shop\""));
+
+            // A teammate's change arrives in the file (a pull): the diagram follows
+            var changed = File.ReadAllLines(layoutPath)
+                .Select(line =>
+                {
+                    if (!line.Contains("\"alias\":\"The shop\""))
+                        return line;
+                    var nodeName = JsonDocument.Parse(line).RootElement.GetProperty("node").GetString();
+                    return JsonSerializer.Serialize(new { node = nodeName, alias = "From a teammate" });
+                });
+            File.WriteAllText(layoutPath, string.Join("\n", changed) + "\n");
+            await Expect(App.NodeLabel("From a teammate")).ToBeVisibleAsync(new() { Timeout = 20_000 });
+        }
+        finally
+        {
+            Remove(layoutPath, rulesPath);
+            if (!hadFolder && Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    static void Remove(params string[] paths)
+    {
+        foreach (var path in paths.Where(File.Exists))
+            File.Delete(path);
+    }
+
+    static async Task WaitForAsync(Func<bool> condition)
+    {
+        var end = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        while (!condition() && DateTime.UtcNow < end)
+            await Task.Delay(100);
+        Assert.True(condition());
+    }
+
+    // The folder with the solution file, above the test's output folder
+    static string RepoRoot()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, "Dependinator.slnx")))
+                return folder.FullName;
+        }
+        throw new InvalidOperationException("The repo root was not found");
+    }
+}

@@ -57,7 +57,8 @@ public class ModelServiceSavedModelTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            cloudCopyCheck.Object
+            cloudCopyCheck.Object,
+            Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
         );
 
     // A passed-through node has no saved boundary, so each load flagged the node it fills for a

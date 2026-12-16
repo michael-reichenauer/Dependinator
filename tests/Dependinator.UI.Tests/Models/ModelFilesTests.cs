@@ -442,6 +442,87 @@ public class ModelFilesTests
         );
     }
 
+    // The bends are around the nodes where they are: a teammate needs the places too
+    [Fact]
+    public void Of_ShouldWriteThePlacesOfAContainer_WhenALineInItIsBent()
+    {
+        var model = Parsed() with
+        {
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI", "App.Core").Value,
+                    SegmentPoints = [new Pos(7, 8)],
+                    IsSegmentsUserSet = true,
+                    Ends = new("App.UI", "App.Core", false),
+                },
+            ],
+        };
+
+        var files = ModelFiles.Of(model);
+
+        Assert.Contains(
+            """{"in":"App","nodes":{"App.Core":[60,60,100,100],"App.Shared":[380,60,100,100],"App.UI":[220,60,100,100]}}""",
+            files.Layout
+        );
+        Assert.DoesNotContain("\"in\":\"App.UI\"", files.Layout);
+
+        // The container is then arranged for who reads the file, and the text stays the same
+        var applied = files.ApplyTo(Parsed());
+        Assert.True(applied.Nodes.Single(n => n.Name == "App").IsChildrenLayoutCustomized);
+    }
+
+    // Two people changed different things since the same text: both changes are kept
+    [Fact]
+    public void MergedWith_ShouldKeepWhatEachSideChanged()
+    {
+        var origin = ModelFiles.Of(Edited());
+        var ours = new ModelFiles(
+            origin.Rules,
+            origin.Layout.Replace("\"alias\":\"The core\"", "\"alias\":\"Our core\"")
+                + """{"node":"App.Shared","alias":"Ours"}"""
+                + "\n"
+        );
+        var theirLines = origin.Layout.Split('\n').Where(l => !l.Contains("\"line\"")).ToList();
+        var theirs = new ModelFiles(
+            origin.Rules + """{"rule":"must_not_use","nodes":["App.Core","App.Shared"]}""" + "\n",
+            string.Join('\n', theirLines) + """{"node":"App.UI","alias":"Theirs"}""" + "\n"
+        );
+        Assert.Contains("\"alias\":\"The core\"", origin.Layout);
+        Assert.Contains("\"line\"", origin.Layout);
+
+        var merged = ours.MergedWith(origin, theirs);
+
+        Assert.Contains("\"alias\":\"Our core\"", merged.Layout); // Changed here
+        Assert.Contains("""{"node":"App.Shared","alias":"Ours"}""", merged.Layout); // Added here
+        Assert.Contains("""{"node":"App.UI","alias":"Theirs"}""", merged.Layout); // Added there
+        Assert.DoesNotContain("\"line\"", merged.Layout); // Removed there
+        Assert.Contains("must_not_use", merged.Rules);
+        // In the order the files are written in
+        Assert.Equal(merged, ModelFiles.Of(merged.ApplyTo(Edited()), merged));
+    }
+
+    // Changed on both sides: this side's is kept. Removed here and changed there: it stays removed
+    [Fact]
+    public void MergedWith_ShouldTakeThisSide_WhenBothChangedTheSameThing()
+    {
+        var header = LayoutHeader + "\n";
+        var origin = new ModelFiles(
+            RulesHeader + "\n",
+            header + """{"node":"A","alias":"1"}""" + "\n" + """{"node":"B","alias":"1"}""" + "\n"
+        );
+        var ours = origin with { Layout = header + """{"node":"A","alias":"ours"}""" + "\n" };
+        var theirs = origin with
+        {
+            Layout = header + """{"node":"A","alias":"theirs"}""" + "\n" + """{"node":"B","alias":"theirs"}""" + "\n",
+        };
+
+        var merged = ours.MergedWith(origin, theirs);
+
+        Assert.Equal(header + """{"node":"A","alias":"ours"}""" + "\n", merged.Layout);
+    }
+
     [Fact]
     public void Of_ShouldLeaveThePlacesOfMemberRowsToTheirCard()
     {

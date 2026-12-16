@@ -1,0 +1,350 @@
+using Dependinator.Core.Shared;
+using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Models;
+
+namespace Dependinator.UI.Modeling.Sharing;
+
+// What the user chose for a model that can be shared through its repo; kept per device (Config).
+enum SharingChoice
+{
+    // Not chosen yet: the app indicates that the diagram is only on this device
+    Undecided,
+
+    // The repo's files are the diagram: read when they change, written with every edit
+    Shared,
+
+    // The diagram stays on this device (and in the user's cloud): nothing is read or written
+    Personal,
+}
+
+enum SharingStatus
+{
+    // Cannot be shared here: no workspace, no git repo, or a model that is not parsed from it
+    Unavailable,
+
+    // In a repo that has no files of this model (on this branch)
+    NotShared,
+
+    // The repo's files and the model are kept the same
+    Shared,
+
+    // The user keeps this diagram to this device
+    Personal,
+
+    // The repo has files of this model, and the model has an arrangement or rules of its own
+    // that differ: the user says which of the two it is to be
+    TeamFilesWaiting,
+}
+
+// HasTeamFiles: the repo has files of this model (which a personal diagram does not use).
+// HasOwnContent: the user arranged this model or gave it rules, so there is something to share
+// (only said for a model that is not shared).
+record SharingState(
+    SharingStatus Status,
+    string RulesName = "",
+    string LayoutName = "",
+    bool HasTeamFiles = false,
+    bool HasOwnContent = false
+)
+{
+    public static readonly SharingState Unavailable = new(SharingStatus.Unavailable);
+}
+
+// Keeps the open model and its files in the repo the same (docs/notes/MODEL-FILES.md): the
+// files are the diagram a team shares, so what they say replaces the model's own rules and
+// layout, and an edit of the user's is written to them. Each call is made by ModelService, at
+// a time when no parse is changing the model.
+interface IModelSharing
+{
+    SharingState State { get; }
+
+    // Another model is being opened
+    void Clear();
+
+    // The user edited the model: the next sync writes the files
+    void MarkEdited();
+
+    // Whether an edit waits to be written to the files of a shared model
+    bool IsWritePending { get; }
+
+    // Reads the files and brings them and the model in line: an edit made here since the last
+    // sync is written (merged with what the files got meanwhile), and what the files say that
+    // the model does not is given to the model (reloadAsync loads the changed model).
+    // canDropMissing: the model is all of a parse without errors, so what the files say about
+    // code that is not in it can go when the user's edit is written.
+    Task SyncAsync(string path, bool canDropMissing, Func<ModelDto, Task> reloadAsync);
+
+    // Whether the repo's files are no longer as they were at the last sync (changed, added or
+    // removed): a cheap look for a host that is not told of file changes (the web host).
+    Task<bool> HaveFilesChangedAsync(string path);
+
+    // Writes the model's rules and layout as the repo's files, over the ones that are there.
+    Task<Result> ShareAsync(string path);
+
+    Task SetChoiceAsync(string path, SharingChoice choice);
+}
+
+[Scoped]
+class ModelSharing(
+    IModelFilesService modelFilesService,
+    IModelMgr modelMgr,
+    IModelListService modelListService,
+    IConfigService configService,
+    IApplicationEvents applicationEvents
+) : IModelSharing
+{
+    // One sync at a time: each starts from what the one before left
+    readonly SemaphoreSlim gate = new(1, 1);
+
+    // The files as they were when the model and they were last brought in line, and the texts
+    // the model gave right then. They differ for files that were not written by the app as they
+    // are (a merge left a thing twice): such files are not applied again until either changes.
+    ModelFiles? syncedFiles;
+    ModelFiles? syncedModelFiles;
+    string syncedPath = "";
+    bool isEdited;
+
+    public SharingState State { get; private set; } = SharingState.Unavailable;
+
+    public bool IsWritePending => isEdited && State.Status == SharingStatus.Shared;
+
+    public void Clear()
+    {
+        (syncedFiles, syncedModelFiles, syncedPath, isEdited) = (null, null, "", false);
+        SetState(SharingState.Unavailable);
+    }
+
+    public void MarkEdited()
+    {
+        isEdited = true;
+        if (State.Status == SharingStatus.NotShared && !State.HasOwnContent)
+            SetState(State with { HasOwnContent = true });
+    }
+
+    public async Task SyncAsync(string path, bool canDropMissing, Func<ModelDto, Task> reloadAsync)
+    {
+        if (!CanBeShared(path))
+            return;
+
+        await gate.WaitAsync();
+        try
+        {
+            if (await SyncFilesAsync(path, canDropMissing, reloadAsync) is Error e)
+                Report(path, e);
+        }
+        catch (Exception e)
+        {
+            // In VS Code the files are read and written by the language server, where a lost
+            // call throws
+            Report(path, new Error(e));
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    async Task<Result> SyncFilesAsync(string path, bool canDropMissing, Func<ModelDto, Task> reloadAsync)
+    {
+        if (!IsOpen(path))
+            return Result.Ok;
+        var readResult = await ReadFilesAsync(path);
+        if (readResult is not Found(var found, var choice))
+            return readResult.Error;
+        if (!IsOpen(path))
+            return Result.Ok; // Another model was opened meanwhile
+        if (syncedPath != path)
+            (syncedFiles, syncedModelFiles, syncedPath, isEdited) = (null, null, path, false);
+
+        if (!found.IsInRepo)
+        {
+            SetState(SharingState.Unavailable);
+            return Result.Ok;
+        }
+        if (!found.IsShared || choice == SharingChoice.Personal)
+        {
+            // Nothing to keep in line. Files that come later (a pull, a branch) are new to the model
+            (syncedFiles, syncedModelFiles, isEdited) = (null, null, false);
+            var status = choice == SharingChoice.Personal ? SharingStatus.Personal : SharingStatus.NotShared;
+            // Looked at once per model: an edit says so from then on (MarkEdited)
+            var hasOwnContent =
+                status == SharingStatus.NotShared
+                && (
+                    State.Status == SharingStatus.NotShared
+                        ? State.HasOwnContent
+                        : ModelFiles.Of(Capture().Model).HasContent
+                );
+            SetState(StateOf(found, status) with { HasOwnContent = hasOwnContent });
+            return Result.Ok;
+        }
+
+        var theirs = new ModelFiles(found.Rules ?? "", found.Layout ?? "");
+        var (model, wasEdited) = Capture();
+
+        if (choice != SharingChoice.Shared)
+        {
+            // The team's files are new to this device: a diagram the user arranged another way
+            // is not replaced without a word
+            if (ModelFiles.Of(model).HasContent && ModelFiles.Of(model, theirs) != theirs)
+            {
+                isEdited = false;
+                SetState(StateOf(found, SharingStatus.TeamFilesWaiting));
+                return Result.Ok;
+            }
+            await SetConfigChoiceAsync(path, SharingChoice.Shared);
+        }
+
+        ModelFiles files;
+        ModelFiles modelFiles;
+        if (wasEdited && syncedFiles is not null)
+        {
+            // The user's edit is written. What the files got since the last sync (a pull that
+            // the file watcher has not reported yet) is kept where the user changed nothing.
+            modelFiles = ModelFiles.Of(model, syncedFiles, keepMissing: !canDropMissing);
+            files = theirs == syncedFiles ? modelFiles : modelFiles.MergedWith(syncedFiles, theirs);
+            if (files != theirs && await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
+            {
+                isEdited = true; // The next sync tries again
+                return e;
+            }
+        }
+        else
+        {
+            files = theirs;
+            modelFiles = ModelFiles.Of(model, files);
+            if (files == syncedFiles && modelFiles == syncedModelFiles)
+                modelFiles = files; // Nothing changed since they were brought in line
+        }
+
+        if (modelFiles != files)
+        {
+            if (!IsOpen(path))
+                return Result.Ok;
+            // Edited, as the cloud sync sees it: the copy in the cloud gets what the team changed
+            await reloadAsync(files.ApplyTo(model) with { HasUserEdits = true });
+            if (!IsOpen(path))
+                return Result.Ok;
+            modelFiles = ModelFiles.Of(Capture().Model, files);
+        }
+
+        (syncedFiles, syncedModelFiles) = (files, modelFiles);
+        SetState(StateOf(found, SharingStatus.Shared));
+        return Result.Ok;
+    }
+
+    public async Task<bool> HaveFilesChangedAsync(string path)
+    {
+        // The user has yet to say what the team's files are to this model: nothing is done
+        // with them until then
+        if (!CanBeShared(path) || State.Status is SharingStatus.Unavailable or SharingStatus.TeamFilesWaiting)
+            return false;
+        if (await modelFilesService.ReadAsync(path) is not SharedModelFiles found || !IsOpen(path))
+            return false;
+        if (State.Status != SharingStatus.Shared)
+            return found.IsShared != State.HasTeamFiles;
+        return !found.IsShared || new ModelFiles(found.Rules ?? "", found.Layout ?? "") != syncedFiles;
+    }
+
+    public async Task<Result> ShareAsync(string path)
+    {
+        if (!CanBeShared(path))
+            return new Error("This model cannot be shared through a repo.");
+
+        await gate.WaitAsync();
+        try
+        {
+            var readResult = await ReadFilesAsync(path);
+            if (readResult is not Found(var found, _))
+                return readResult.Error;
+            if (!found.IsInRepo)
+                return new Error("This model is not in a git repo.");
+
+            // What the files say about code this model does not have is kept (another branch's)
+            ModelFiles? theirs = found.IsShared ? new ModelFiles(found.Rules ?? "", found.Layout ?? "") : null;
+            var files = ModelFiles.Of(Capture().Model, theirs);
+            if (await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
+                return e;
+            await SetConfigChoiceAsync(path, SharingChoice.Shared);
+            if (!IsOpen(path))
+                return Result.Ok;
+
+            (syncedFiles, syncedModelFiles, syncedPath) = (files, files, path);
+            SetState(StateOf(found, SharingStatus.Shared) with { HasTeamFiles = true });
+            return Result.Ok;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task SetChoiceAsync(string path, SharingChoice choice)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            await SetConfigChoiceAsync(path, choice);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    // Only a model that is parsed from the files of this workspace has a place in its repo.
+    bool CanBeShared(string path) =>
+        modelListService.HasWorkspace && ModelPaths.IsParseable(path) && modelListService.IsLocalPath(path);
+
+    bool IsOpen(string path) => modelMgr.ModelPath == path;
+
+    void Report(string path, Error error)
+    {
+        Log.Warn($"Failed to sync the shared files of '{path}': {error.AllMessages()}");
+        applicationEvents.TriggerErrorReported(
+            $"The diagram's files in the repo could not be read or written. {error.Message}"
+        );
+    }
+
+    record Found(SharedModelFiles Files, SharingChoice Choice);
+
+    // The repo's files of the model and the user's choice for it.
+    async Task<Result<Found>> ReadFilesAsync(string path)
+    {
+        var read = await modelFilesService.ReadAsync(path);
+        if (read is not SharedModelFiles files)
+            return read.Error;
+
+        var config = await configService.GetAsync();
+        return new Found(files, config.SharingChoices.GetValueOrDefault(path, SharingChoice.Undecided));
+    }
+
+    // The model as it is saved, and whether the user edited it since the last sync (which this
+    // sync then covers).
+    (ModelDto Model, bool WasEdited) Capture()
+    {
+        using var model = modelMgr.UseModel();
+        var wasEdited = isEdited;
+        isEdited = false;
+        return (model.SerializeToDto(), wasEdited);
+    }
+
+    Task SetConfigChoiceAsync(string path, SharingChoice choice) =>
+        configService.SetAsync(config =>
+        {
+            if (choice == SharingChoice.Undecided)
+                config.SharingChoices.Remove(path);
+            else
+                config.SharingChoices[path] = choice;
+        });
+
+    static SharingState StateOf(SharedModelFiles found, SharingStatus status) =>
+        new(status, found.RulesName, found.LayoutName, found.IsShared);
+
+    void SetState(SharingState state)
+    {
+        if (State == state)
+            return;
+        State = state;
+        applicationEvents.TriggerUIStateChanged();
+    }
+}
