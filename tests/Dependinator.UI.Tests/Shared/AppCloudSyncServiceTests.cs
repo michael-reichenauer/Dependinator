@@ -846,6 +846,115 @@ public class AppCloudSyncServiceTests
         Assert.Equal("The api", code.AliasOf(Api));
     }
 
+    // The same code on another branch is the same structure: the branch is in the snapshot's
+    // hash, so a device that shows it takes it again and says the new branch.
+    [Fact]
+    public async Task Sync_ShouldTellAViewerTheNewBranch_WhenOnlyTheBranchChanged()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        await viewer.Sut.RefreshSyncStateAsync();
+        Assert.Equal(CloudSyncState.HasRemoteChanges, viewer.Sut.GetCloudSyncState());
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        await viewer.Sut.RefreshSyncStateAsync();
+
+        Assert.Equal(new ParsedFromDto("feature", "111"), viewer.Sut.ShownSnapshotSource);
+        Assert.Equal(CloudSyncState.IsSynced, viewer.Sut.GetCloudSyncState());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        Assert.Equal("feature", cloud.UserPart!.Branch);
+
+        // And the device with the code is in sync with what it sent
+        await code.Sut.RefreshSyncStateAsync();
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(2, cloud.SnapshotPushes);
+    }
+
+    // A head that cannot be read is not "in no repo", and a detached head (a rebase) is no
+    // other branch: waiting edits are not let through, and the snapshot keeps its stamp.
+    [Fact]
+    public async Task Sync_ShouldKeepEditsWaiting_WhenTheHeadCannotBeReadOrIsDetached()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
+        int snapshotPushes = cloud.SnapshotPushes;
+
+        code.HeadError = new Error("The repo's branch could not be read.");
+        AssertError(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+
+        code.HeadError = null;
+        code.Head = new("", "222");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.NotNull(code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+        Assert.Equal(snapshotPushes, cloud.SnapshotPushes);
+    }
+
+    // A rebase of a branch whose model is in sync sends nothing: the head is detached for a
+    // moment, and the code is still that branch's.
+    [Fact]
+    public async Task Sync_ShouldNotSendTheSnapshot_WhenTheHeadIsDetachedOnTheSameCode()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        code.Head = new("", "222");
+        AssertOk(await code.Sut.SyncNowAsync());
+        code.Head = new("main", "333");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Equal(1, cloud.SnapshotPushes);
+        Assert.Equal(new ParsedFromDto("main", "111"), cloud.Snapshot!.Model.ParsedFrom);
+    }
+
+    // Another device stores edits of another branch at the moment this one sends its own:
+    // what the cloud answers with is held back like a part that was read.
+    [Fact]
+    public async Task Sync_ShouldLeaveEditsOfAnotherBranchWaiting_WhenTheyAreStoredWhileThisDeviceSends()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("feature", "111");
+        code.SetAlias(Core, "The core");
+        bool isStored = false;
+        cloud.OnUserPartPush = async () =>
+        {
+            if (isStored)
+                return;
+            isStored = true;
+            viewer.SetAlias(Api, "The api");
+            AssertOk(await viewer.Sut.SyncNowAsync());
+        };
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Equal("main", code.Sut.WaitingEdits?.Branch);
+        Assert.Null(code.AliasOf(Api));
+        Assert.DoesNotContain("The core", cloud.UserPart!.Layout);
+    }
+
     // A personal diagram is one for all branches on a device, and nothing is written to the
     // repo: edits are taken as they come.
     [Fact]
@@ -890,7 +999,9 @@ public class AppCloudSyncServiceTests
             modelService.SetupGet(x => x.StructureStamp).Returns(() => new ModelContentStamp(OpenedPath, stamp));
             modelService.Setup(x => x.IsParsedHere(It.IsAny<string>())).Returns(isParsedHere);
             modelService.SetupGet(x => x.IsBeingParsed).Returns(() => IsBeingParsed);
-            modelService.Setup(x => x.GetRepoHeadAsync(It.IsAny<string>())).ReturnsAsync(() => Head);
+            modelService
+                .Setup(x => x.GetRepoHeadAsync(It.IsAny<string>()))
+                .ReturnsAsync(() => HeadError is { } error ? error : Head);
             modelService
                 .SetupGet(x => x.Sharing)
                 .Returns(() => new SharingState(IsShared ? SharingStatus.Shared : SharingStatus.NotShared));
@@ -945,6 +1056,7 @@ public class AppCloudSyncServiceTests
         // Where the repo of the code is at, and whether the diagram is shared through it
         public Dependinator.Core.Shared.RepoHead Head { get; set; } = Dependinator.Core.Shared.RepoHead.None;
         public bool IsShared { get; set; }
+        public Error? HeadError { get; set; }
         public int ModelChanges { get; private set; }
         public List<string> Infos { get; } = [];
         public long Stamp => stamp;

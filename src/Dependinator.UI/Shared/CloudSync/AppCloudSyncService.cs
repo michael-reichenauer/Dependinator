@@ -447,17 +447,43 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         // Where the code is at on a device that parses it: what its snapshot is stamped with
         // and the branch its edits are made on. A device that shows a snapshot goes by the
         // stamp of that snapshot.
-        RepoHead head = isParsedHere ? await modelService.GetRepoHeadAsync(modelPath) : RepoHead.None;
-        ParsedFromDto? ownSource = head == RepoHead.None ? null : new(head.Branch, head.Commit);
+        // A head that could not be read is not "in no repo": nothing is synced, so edits that
+        // wait stay waiting and the snapshot keeps its stamp.
+        RepoHead head = RepoHead.None;
+        if (isParsedHere)
+        {
+            var headResult = await modelService.GetRepoHeadAsync(modelPath);
+            if (headResult is not RepoHead read)
+                return headResult.Error;
+            head = read;
+        }
+
+        // A detached head (in the middle of a rebase or a bisect) is no branch of its own: the
+        // code counts as of the branch the model was last synced as, so a rebase neither lets
+        // waiting edits through nor sends the snapshot anew.
         ParsedFromDto? source = mark?.ParsedFrom;
+        string ownBranch =
+            head.Branch != "" ? head.Branch
+            : head.Commit != "" ? WaitingBranchOf(modelPath) ?? source?.Branch ?? ""
+            : "";
+        ParsedFromDto? ownSource = head == RepoHead.None ? null : new(ownBranch, head.Commit);
         bool isShared = modelService.Sharing.Status == SharingStatus.Shared;
+
+        // Whether a cloud's part is of another branch than this repo's, for a diagram whose
+        // edits are written to the repo's files (see below)
+        bool IsOfAnotherBranch(CloudUserPart part) =>
+            isShared
+            && ownBranch != ""
+            && part.Branch is { Length: > 0 } partBranch
+            && partBranch != ownBranch
+            && part.Version != takenEditsVersion;
 
         // The same edits still wait for the same branch: not asked for again
         if (
             WaitingEdits is { } waiting
             && isShared
             && waiting.Version == cloud?.UserPartVersion
-            && waiting.OwnBranch == head.Branch
+            && waiting.OwnBranch == ownBranch
         )
             return Result.Ok;
 
@@ -512,16 +538,9 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         // into this one before the user says so. They stay in the cloud, and nothing of the
         // model is synced until they are taken here or this branch is the one they were made
         // on. Edits that change nothing here (they came with the code) are no question.
-        if (
-            isShared
-            && head.Branch != ""
-            && theirs.Branch is { Length: > 0 } theirBranch
-            && theirBranch != head.Branch
-            && theirs.Version != takenEditsVersion
-            && Merge(mark, ours, theirFiles) != ours
-        )
+        if (IsOfAnotherBranch(theirs) && Merge(mark, ours, theirFiles) != ours)
         {
-            SetWaitingEdits(modelPath, new WaitingEdits(theirBranch, head.Branch, theirs.Version));
+            SetWaitingEdits(modelPath, new WaitingEdits(theirs.Branch!, ownBranch, theirs.Version));
             return Result.Ok;
         }
         SetWaitingEdits(modelPath, null);
@@ -573,7 +592,7 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         // read for it (above). Sent the other way round, a sync that failed between the two
         // left this device's own snapshot to be read as the cloud's side the next time.
         ModelFiles merged = Merge(mark, ours, theirFiles);
-        string? editsBranch = (isParsedHere ? head.Branch : source?.Branch) is { Length: > 0 } branch ? branch : null;
+        string? editsBranch = (isParsedHere ? ownBranch : source?.Branch) is { Length: > 0 } branch ? branch : null;
         for (int attempt = 1; !theirs.Exists || merged != FilesOf(theirs); attempt++)
         {
             var pushResult = await cloudSyncService.PushUserPartAsync(modelPath, theirs.Version, merged, editsBranch);
@@ -595,9 +614,15 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
                 return Result.Ok;
             }
 
-            // Another device stored its own in between: merged with that, and sent again
+            // Another device stored its own in between: merged with that, and sent again,
+            // unless it is of another branch (as above)
             if (attempt == MaxUserPartAttempts)
                 return Result.Ok;
+            if (IsOfAnotherBranch(theirs) && Merge(mark, ours, FilesOf(theirs)) != ours)
+            {
+                SetWaitingEdits(modelPath, new WaitingEdits(theirs.Branch!, ownBranch, theirs.Version));
+                return Result.Ok;
+            }
             merged = Merge(mark, ours, FilesOf(theirs));
         }
         cloud = cloud with { UserPartVersion = theirs.Version };
@@ -608,12 +633,19 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         Error? snapshotError = null;
         if (isParsedHere)
         {
-            string structureHash = CloudModelSerializer.GetStructureHash(model);
-            // Sent again for another branch too, though the code is the same: the stamp is
-            // what a device that shows the snapshot says its picture and its edits are of
-            bool isSameStructure = structureHash == snapshotHash || structureHash == cloud.ContentHash;
-            if (isSameStructure && source?.Branch == ownSource?.Branch)
-                snapshotHash = structureHash;
+            // The branch is part of a snapshot's hash: sent again for another branch though
+            // the code is the same, since the stamp is what a device that shows the snapshot
+            // says its picture and its edits are of
+            string structureHash = CloudModelSerializer.GetSnapshotHash(
+                CloudModelSerializer.GetStructureHash(model),
+                ownSource?.Branch
+            );
+            if (structureHash == snapshotHash)
+            {
+                // As this device last sent or met it
+            }
+            else if (structureHash == cloud.ContentHash)
+                (snapshotHash, source) = (structureHash, ownSource);
             else if (
                 await cloudSyncService.PushAsync(modelPath, model with { ParsedFrom = ownSource }) is var pushResult
                 && pushResult is CloudModelMetadata pushed
@@ -653,6 +685,9 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             BackgroundSyncInfo?.Invoke("Updated this model with changes from another device.");
         return snapshotError ?? Result.Ok;
     }
+
+    // The branch the repo was on when the edits that wait for a model were held back
+    string? WaitingBranchOf(string modelPath) => waitingEditsPath == modelPath ? waitingEdits?.OwnBranch : null;
 
     void SetWaitingEdits(string modelPath, WaitingEdits? waiting)
     {
@@ -796,7 +831,9 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         bool isParsedHere = modelService.IsParsedHere(modelPath);
         bool isSnapshotToSend =
             isParsedHere
-            && GetCurrentModelStructureHashOrDefault() is { } structureHash
+            && GetCurrentModelStructureHashOrDefault() is { } modelHash
+            // The branch as it was at the last sync: the repo is not asked here
+            && CloudModelSerializer.GetSnapshotHash(modelHash, mark?.ParsedFrom?.Branch) is var structureHash
             && structureHash != mark?.SnapshotHash
             && structureHash != cloud.ContentHash;
         bool isSnapshotToTake = !isParsedHere && cloud.ContentHash != mark?.SnapshotHash;

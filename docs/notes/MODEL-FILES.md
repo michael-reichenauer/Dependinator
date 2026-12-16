@@ -219,7 +219,10 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   worktree's `gitdir` and `commondir`; no git process) and sends them in the snapshot
   (`ModelDto.ParsedFrom`). The user's part names the branch of the code its last change was
   made of (`CloudUserPart.Branch`): the checked out branch on a parsing device, the snapshot's
-  branch on a device that shows it. A detached head has no branch, only a commit.
+  branch on a device that shows it. A detached head (a rebase) counts as the branch the model
+  was last synced as. The branch is part of the snapshot's hash, so the same code on another
+  branch is a new snapshot for a device that shows it. A repo that keeps its refs as a
+  reftable is read as no repo (no stamp, no question).
 - **The browser app** says in the sync menu which branch and commit its picture is of.
 - **Edits of another branch wait.** With a shared diagram an edit from the cloud is written
   to the repo's files, which belong to the checked out branch. So when the cloud's part was

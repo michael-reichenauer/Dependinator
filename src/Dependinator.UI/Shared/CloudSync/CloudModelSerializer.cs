@@ -26,11 +26,17 @@ static class CloudModelSerializer
             CloudModelPath.CreateKey(normalizedPath),
             normalizedPath,
             DateTimeOffset.UtcNow,
-            GetStructureHash(modelDto),
+            GetSnapshotHash(GetStructureHash(modelDto), modelDto.ParsedFrom?.Branch),
             compressedBytes.LongLength,
             Convert.ToBase64String(compressedBytes)
         );
     }
+
+    // The hash of a snapshot: what the model is made of and the branch it is said to be of.
+    // The branch is in it so that a device which shows the snapshot takes it again when the
+    // same code is now of another branch: its picture and its edits are said to be of that.
+    public static string GetSnapshotHash(string structureHash, string? branch) =>
+        string.IsNullOrEmpty(branch) ? structureHash : $"{structureHash}@{branch}";
 
     public static CloudUserPartUpdate CreateUserPartUpdate(
         string modelPath,

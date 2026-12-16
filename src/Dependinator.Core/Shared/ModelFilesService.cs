@@ -130,15 +130,26 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
         var head = File.ReadAllText(headPath).Trim();
         const string RefPrefix = "ref:";
         if (!head.StartsWith(RefPrefix, StringComparison.Ordinal))
-            return new RepoHead("", head);
+            return new RepoHead("", Commit(head));
 
+        // Only a branch is read: what HEAD says is a path below the git folder, and what is
+        // read there is sent to the cloud as the commit. A repo that keeps its refs as a
+        // reftable has a HEAD that names no real branch ("refs/heads/.invalid"), and its
+        // refs are not read here.
         var refName = head[RefPrefix.Length..].Trim();
         const string BranchPrefix = "refs/heads/";
-        var branch = refName.StartsWith(BranchPrefix, StringComparison.Ordinal)
-            ? refName[BranchPrefix.Length..]
-            : refName;
+        if (!refName.StartsWith(BranchPrefix, StringComparison.Ordinal))
+            return RepoHead.None;
+        var branch = refName[BranchPrefix.Length..];
+        if (branch.Length == 0 || branch.Split('/').Any(part => part is "" or "." or ".." or ".invalid"))
+            return RepoHead.None;
+        if (branch.IndexOfAny(['\\', ':', ' ', '\t', '\n', '\r']) >= 0)
+            return RepoHead.None;
         return new RepoHead(branch, ReadRef(gitDir, refName));
     }
+
+    // A commit id as git writes it (40 or 64 hex digits), "" for anything else
+    static string Commit(string text) => text.Length is 40 or 64 && text.All(char.IsAsciiHexDigit) ? text : "";
 
     // The commit of a branch, "" for one without a commit yet (a new repo).
     static string ReadRef(string gitDir, string refName)
@@ -151,7 +162,7 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
         {
             var refPath = Path.Combine(dir, refName);
             if (File.Exists(refPath))
-                return File.ReadAllText(refPath).Trim();
+                return Commit(File.ReadAllText(refPath).Trim());
         }
 
         var packedPath = Path.Combine(commonDir, "packed-refs");
@@ -162,7 +173,7 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
             // "<commit> <ref name>"; comments start with '#', a tag's own commit with '^'
             var parts = line.Split(' ', 2);
             if (parts.Length == 2 && parts[1].Trim() == refName)
-                return parts[0];
+                return Commit(parts[0]);
         }
         return "";
     }

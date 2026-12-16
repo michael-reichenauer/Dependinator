@@ -113,7 +113,7 @@ interface IModelService
     SharingState Sharing { get; }
 
     // The branch and commit of the repo a model's code is in (RepoHead.None: in none)
-    Task<RepoHead> GetRepoHeadAsync(string path);
+    Task<Result<RepoHead>> GetRepoHeadAsync(string path);
 
     // Reads the open model's files in the repo again and brings the model in line with them:
     // called when they changed (a pull, a branch switch, a teammate's commit).
@@ -1278,7 +1278,7 @@ class ModelService : IModelService, IDisposable
 
     public SharingState Sharing => sharing.State;
 
-    public Task<RepoHead> GetRepoHeadAsync(string path) => sharing.GetHeadAsync(path);
+    public Task<Result<RepoHead>> GetRepoHeadAsync(string path) => sharing.GetHeadAsync(path);
 
     // Waits for a parse of the model to end: a model that is replaced in the middle of one
     // (by what the files say) would lose what the parse had passed.

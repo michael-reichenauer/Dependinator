@@ -542,10 +542,19 @@ there is no conflict any more. The lessons of that design that still hold are ke
   (`ModelDto.ParsedFrom`, only in the cloud's copy); a device that takes a snapshot keeps the
   stamp in its mark (`CloudSyncMark.ParsedFrom`), shows it in the sync menu
   (`ShownSnapshotSource`) and stamps the user's part it stores with that branch
-  (`CloudUserPart.Branch`). A parsing device sends its snapshot again when its branch is not
-  the one its mark names, though the structure is the same; a new commit alone sends nothing.
+  (`CloudUserPart.Branch`). The branch is part of a snapshot's hash
+  (`CloudModelSerializer.GetSnapshotHash`, "<structure hash>@<branch>"): the same code on
+  another branch is sent again, and a device that shows it takes it again, or it went on
+  saying the old branch and stamping its edits with it. A new commit alone sends nothing.
   A branch switch that changes neither the code nor the diagram is noticed at the next sync
-  only (`RefreshFlags` does not ask for the head).
+  only (`RefreshFlags` does not ask for the head and goes by the mark's branch).
+- **The head is read with care.** A read that failed is an error that skips the sync, not
+  "in no repo" (that let waiting edits through and sent the snapshot without its stamp), and
+  the call has a catch and a time limit (in VS Code it goes to the language server, and the
+  sync holds its locks meanwhile). A detached head (every rebase and bisect) counts as the
+  branch the model was last synced as. Only `refs/heads/<name>` and a 40 or 64 digit hex
+  commit are taken from the repo's files: what HEAD says is a path that is read, and what is
+  read is sent to the cloud. A reftable repo (`refs/heads/.invalid`) reads as no repo.
 - **Edits of another branch wait** (`WaitingEdits`, the same day): on a parsing device whose
   diagram is shared in the repo (`SharingStatus.Shared`, so an edit is written to the branch's
   files), a cloud part of another branch that would change the model is not merged and nothing
@@ -553,6 +562,8 @@ there is no conflict any more. The lessons of that design that still hold are ke
   remembered per part version in memory; the mark covers it after) or the repo is on that
   branch. Not asked for a personal diagram, a detached head, a part without a branch, or edits
   that change nothing here. While they wait the cloud is not asked again for the same part.
+  A part that another device stores while this one sends its own (the refused push's answer)
+  is held back the same way.
 - **Found in review, each a way to lose or repeat work:**
   - What the user draws (notes, zones, drawn nodes and links: `IsManual`) is not in the
     structure hash. Counted there, a note added in the browser app came back as a new
