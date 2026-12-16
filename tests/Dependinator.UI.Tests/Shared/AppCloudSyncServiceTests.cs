@@ -908,22 +908,34 @@ public class AppCloudSyncServiceTests
         Assert.Equal(snapshotPushes, cloud.SnapshotPushes);
     }
 
-    // A rebase of a branch whose model is in sync sends nothing: the head is detached for a
-    // moment, and the code is still that branch's.
+    // A checked out tag or commit is code of no branch (a rebase is read as its branch,
+    // where the head is read): said so, and not as the branch the repo was on before.
     [Fact]
-    public async Task Sync_ShouldNotSendTheSnapshot_WhenTheHeadIsDetachedOnTheSameCode()
+    public async Task Sync_ShouldStampTheSnapshotWithNoBranch_WhenTheHeadIsDetached()
     {
         FakeCloud cloud = new();
         Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
         AssertOk(await code.Sut.SyncNowAsync());
 
         code.Head = new("", "222");
-        AssertOk(await code.Sut.SyncNowAsync());
-        code.Head = new("main", "333");
+        code.SetAlias(Core, "The core");
         AssertOk(await code.Sut.SyncNowAsync());
 
-        Assert.Equal(1, cloud.SnapshotPushes);
-        Assert.Equal(new ParsedFromDto("main", "111"), cloud.Snapshot!.Model.ParsedFrom);
+        Assert.Equal(new ParsedFromDto("", "222"), cloud.Snapshot!.Model.ParsedFrom);
+        Assert.Null(cloud.UserPart!.Branch);
+    }
+
+    // The cloud keeps a snapshot's hash where only plain letters go
+    [Fact]
+    public void GetSnapshotHash_ShouldBePlainLetters_WhateverTheBranchIsNamed()
+    {
+        string plain = CloudModelSerializer.GetSnapshotHash("abc", null);
+        string main = CloudModelSerializer.GetSnapshotHash("abc", "main");
+        string other = CloudModelSerializer.GetSnapshotHash("abc", "feature/ändra-layout");
+
+        Assert.Equal("abc", plain);
+        Assert.NotEqual(main, other);
+        Assert.All([main, other], hash => Assert.All(hash, c => Assert.True(char.IsAsciiHexDigit(c))));
     }
 
     // Another device stores edits of another branch at the moment this one sends its own:

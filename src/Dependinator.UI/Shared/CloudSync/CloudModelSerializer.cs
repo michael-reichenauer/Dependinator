@@ -35,8 +35,12 @@ static class CloudModelSerializer
     // The hash of a snapshot: what the model is made of and the branch it is said to be of.
     // The branch is in it so that a device which shows the snapshot takes it again when the
     // same code is now of another branch: its picture and its edits are said to be of that.
+    // A hash of the two, not the name itself: the cloud keeps the hash where only plain
+    // letters go (a blob's metadata), and a branch can have any.
     public static string GetSnapshotHash(string structureHash, string? branch) =>
-        string.IsNullOrEmpty(branch) ? structureHash : $"{structureHash}@{branch}";
+        string.IsNullOrEmpty(branch)
+            ? structureHash
+            : Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{structureHash}\n{branch}")));
 
     public static CloudUserPartUpdate CreateUserPartUpdate(
         string modelPath,

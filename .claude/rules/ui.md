@@ -543,7 +543,8 @@ there is no conflict any more. The lessons of that design that still hold are ke
   stamp in its mark (`CloudSyncMark.ParsedFrom`), shows it in the sync menu
   (`ShownSnapshotSource`) and stamps the user's part it stores with that branch
   (`CloudUserPart.Branch`). The branch is part of a snapshot's hash
-  (`CloudModelSerializer.GetSnapshotHash`, "<structure hash>@<branch>"): the same code on
+  (`CloudModelSerializer.GetSnapshotHash`, a hash of the structure hash and the branch, not
+  the name itself: the service keeps it as blob metadata, plain letters only): the same code on
   another branch is sent again, and a device that shows it takes it again, or it went on
   saying the old branch and stamping its edits with it. A new commit alone sends nothing.
   A branch switch that changes neither the code nor the diagram is noticed at the next sync
@@ -551,8 +552,11 @@ there is no conflict any more. The lessons of that design that still hold are ke
 - **The head is read with care.** A read that failed is an error that skips the sync, not
   "in no repo" (that let waiting edits through and sent the snapshot without its stamp), and
   the call has a catch and a time limit (in VS Code it goes to the language server, and the
-  sync holds its locks meanwhile). A detached head (every rebase and bisect) counts as the
-  branch the model was last synced as. Only `refs/heads/<name>` and a 40 or 64 digit hex
+  sync holds its locks meanwhile). A rebase or a bisect detaches the head while it runs: its
+  branch is read from git's own note (`rebase-merge/head-name`, `rebase-apply/head-name`,
+  `BISECT_START`). Any other detached head is code of no branch (taking the branch last
+  synced as stamped a checked out `origin/x` as `main`): stamped with its commit only, no new
+  question, but edits that already wait stay waiting. Only `refs/heads/<name>` and a 40 or 64 digit hex
   commit are taken from the repo's files: what HEAD says is a path that is read, and what is
   read is sent to the cloud. A reftable repo (`refs/heads/.invalid`) reads as no repo.
 - **Edits of another branch wait** (`WaitingEdits`, the same day): on a parsing device whose

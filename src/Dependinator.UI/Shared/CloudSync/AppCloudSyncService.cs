@@ -458,14 +458,10 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             head = read;
         }
 
-        // A detached head (in the middle of a rebase or a bisect) is no branch of its own: the
-        // code counts as of the branch the model was last synced as, so a rebase neither lets
-        // waiting edits through nor sends the snapshot anew.
+        // "" for a detached head (a checked out tag or commit; a rebase or a bisect is read
+        // as the branch it is of): code of no branch
         ParsedFromDto? source = mark?.ParsedFrom;
-        string ownBranch =
-            head.Branch != "" ? head.Branch
-            : head.Commit != "" ? WaitingBranchOf(modelPath) ?? source?.Branch ?? ""
-            : "";
+        string ownBranch = head.Branch;
         ParsedFromDto? ownSource = head == RepoHead.None ? null : new(ownBranch, head.Commit);
         bool isShared = modelService.Sharing.Status == SharingStatus.Shared;
 
@@ -478,12 +474,13 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             && partBranch != ownBranch
             && part.Version != takenEditsVersion;
 
-        // The same edits still wait for the same branch: not asked for again
+        // The same edits still wait for the same branch: not asked for again. Nor are they
+        // let through while the head is on no branch.
         if (
             WaitingEdits is { } waiting
             && isShared
             && waiting.Version == cloud?.UserPartVersion
-            && waiting.OwnBranch == ownBranch
+            && (waiting.OwnBranch == ownBranch || ownBranch == "")
         )
             return Result.Ok;
 
@@ -685,9 +682,6 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             BackgroundSyncInfo?.Invoke("Updated this model with changes from another device.");
         return snapshotError ?? Result.Ok;
     }
-
-    // The branch the repo was on when the edits that wait for a model were held back
-    string? WaitingBranchOf(string modelPath) => waitingEditsPath == modelPath ? waitingEdits?.OwnBranch : null;
 
     void SetWaitingEdits(string modelPath, WaitingEdits? waiting)
     {

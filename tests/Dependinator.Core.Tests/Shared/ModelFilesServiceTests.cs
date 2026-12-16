@@ -267,4 +267,24 @@ public class ModelFilesServiceTests : IDisposable
 
         Assert.Equal(new RepoHead("main", ""), head);
     }
+
+    // A rebase or a bisect detaches the head for as long as it runs, and git notes the branch
+    // it is of: the code is still that branch's work.
+    [Theory]
+    [InlineData("rebase-merge/head-name", "refs/heads/feature/login", "feature/login")]
+    [InlineData("rebase-apply/head-name", "refs/heads/fix", "fix")]
+    [InlineData("BISECT_START", "main", "main")]
+    [InlineData("rebase-merge/head-name", "detached HEAD", "")]
+    [InlineData("BISECT_START", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "")]
+    public async Task GetHeadAsync_ShouldGiveTheBranchOfARebaseOrBisect(string note, string text, string branch)
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");
+        var notePath = Path.Combine(root, ".git", note);
+        Directory.CreateDirectory(Path.GetDirectoryName(notePath)!);
+        File.WriteAllText(notePath, text + "\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead(branch, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), head);
+    }
 }

@@ -130,7 +130,10 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
         var head = File.ReadAllText(headPath).Trim();
         const string RefPrefix = "ref:";
         if (!head.StartsWith(RefPrefix, StringComparison.Ordinal))
-            return new RepoHead("", Commit(head));
+        {
+            var commit = Commit(head);
+            return commit == "" ? RepoHead.None : new RepoHead(InterruptedBranch(gitDir), commit);
+        }
 
         // Only a branch is read: what HEAD says is a path below the git folder, and what is
         // read there is sent to the cloud as the commit. A repo that keeps its refs as a
@@ -141,11 +144,33 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
         if (!refName.StartsWith(BranchPrefix, StringComparison.Ordinal))
             return RepoHead.None;
         var branch = refName[BranchPrefix.Length..];
-        if (branch.Length == 0 || branch.Split('/').Any(part => part is "" or "." or ".." or ".invalid"))
-            return RepoHead.None;
-        if (branch.IndexOfAny(['\\', ':', ' ', '\t', '\n', '\r']) >= 0)
-            return RepoHead.None;
-        return new RepoHead(branch, ReadRef(gitDir, refName));
+        return IsBranchName(branch) ? new RepoHead(branch, ReadRef(gitDir, refName)) : RepoHead.None;
+    }
+
+    static bool IsBranchName(string branch) =>
+        branch.Length > 0
+        && !branch.Split('/').Any(part => part is "" or "." or ".." or ".invalid")
+        && branch.IndexOfAny(['\\', ':', ' ', '\t', '\n', '\r']) < 0;
+
+    // The branch of a detached head that is one only for a moment: git notes the branch a
+    // rebase or a bisect was started on, and the code is still that branch's work. "" for
+    // any other detached head (a checked out tag, commit or remote branch).
+    static string InterruptedBranch(string gitDir)
+    {
+        const string BranchPrefix = "refs/heads/";
+        string[] notes = ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"];
+        foreach (var note in notes)
+        {
+            var path = Path.Combine(gitDir, note);
+            if (!File.Exists(path))
+                continue;
+            var name = File.ReadAllText(path).Trim();
+            if (name.StartsWith(BranchPrefix, StringComparison.Ordinal))
+                name = name[BranchPrefix.Length..];
+            // A rebase or bisect that was itself started on a detached head names a commit
+            return IsBranchName(name) && Commit(name) == "" && name != "detached HEAD" ? name : "";
+        }
+        return "";
     }
 
     // A commit id as git writes it (40 or 64 hex digits), "" for anything else
