@@ -786,9 +786,13 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   `HasUserEdits` mark are gone (`AppCloudSyncService.SyncModelAsync`, `CloudSyncMark`).
 - **Moved and renamed code keeps its look (Dec 16).** A refresh guesses which new node is
   one that is gone (same short name and type, a renamed namespace by its children) and
-  carries the alias, colors, icon, visibility and arrangement over (`RenameGuess`). The
+  carries the alias, colors, icon, visibility and arrangement over (`RenameGuess`); rules,
+  allowed dependencies, accepted cycles and the labels and bends of lines follow. The
   Shared in the Repo dialog lists the layout file's lines about code that is gone and
   removes them on request.
+- **A workspace model takes its sources' shared diagrams (Dec 16).** A source that is new
+  in the model of the whole workspace looks as its shared files in `.dependinator/` say,
+  also where its own model was never opened.
 - **Branches in cloud sync (Dec 16).** The cloud copy names the branch and commit it was
   parsed from, and the browser app's sync menu says which code its picture is of. Edits made
   of another branch than the one checked out are not written into a shared diagram's files

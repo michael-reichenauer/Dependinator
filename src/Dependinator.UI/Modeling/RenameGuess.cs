@@ -9,27 +9,42 @@ namespace Dependinator.UI.Modeling;
 // which new node is the old one, at the one moment both are known: a refresh has added the
 // new nodes and is about to remove the ones it did not get (StructureService.ClearNotUpdated).
 // A new node is taken as an old one when it has the same short name and type in the same source
-// (the node at the top), and no other node of either group has: "App.Core.Parser" moved to "App.Parsing.Parser". A container whose
-// own name changed is taken as the old one when all of its children that were matched came
-// from that one ("App.Core" renamed to "App.Kernel").
+// (the node at the top), and no other node of either group has: "App.Core.Parser" moved to
+// "App.Parsing.Parser". A container whose own name changed is taken as the old one when all of
+// its children that were matched came from that one ("App.Core" renamed to "App.Kernel"), and
+// then everything in it is taken by its name in there, also names that several nodes have.
 // What is carried over: the alias, the colors, the icon, hidden or dimmed, and a container's
 // own arrangement. A node's place is carried when the user arranged its container, and that
-// is the same or the match of the old one; elsewhere the layout places it. Lines (bends,
-// labels) are not carried. A container with a note, a zone or a drawn node in it is not
+// is the same or the match of the old one; elsewhere the layout places it. What names the old
+// node follows it: rules, allowed dependencies, accepted cycles, and the labels and bends of
+// its lines (RenamedRefs). A container with a note, a zone or a drawn node in it is not
 // followed: the refresh keeps it for what the user drew, so it is not gone.
 static class RenameGuess
 {
-    // Returns the names of the nodes that got the user's part of a node that is about to be
-    // removed.
-    public static IReadOnlyList<string> CarryOver(IModel model)
+    // What a refresh carried over: the names of the nodes that got the user's part of a node
+    // that is about to be removed, the ids of the lines that got a label or bends, and
+    // whether rules (or what goes with them) name other nodes now.
+    public record Carried(IReadOnlyList<string> Nodes, IReadOnlyList<string> Lines, bool IsRules)
     {
+        public static readonly Carried None = new([], [], false);
+        public bool IsEmpty => Nodes.Count == 0 && Lines.Count == 0 && !IsRules;
+
+        public Carried With(Carried other) =>
+            new([.. Nodes, .. other.Nodes], [.. Lines, .. other.Lines], IsRules || other.IsRules);
+    }
+
+    // names: each node that is going by its name, with the name of the node it is now. The
+    // rules follow by those once the old nodes are removed (RenamedRefs.Renames).
+    public static Carried CarryOver(IModel model, out IReadOnlyDictionary<string, string> names)
+    {
+        names = new Dictionary<string, string>();
         var stamp = model.UpdateStamp;
         var gone = Gone(model);
         if (gone.Count == 0)
-            return [];
+            return Carried.None;
         var added = model.Nodes.Values.Where(n => !n.IsManual && !n.IsRoot && n.AddedStamp == stamp).ToList();
         if (added.Count == 0)
-            return [];
+            return Carried.None;
         var sourceRoots = ModelPaths.IsWorkspace(model.Path)
             ? model.WorkspaceSources.Select(s => s.RootName).OfType<string>().ToHashSet(StringComparer.Ordinal)
             : [];
@@ -90,6 +105,27 @@ static class RenameGuess
             }
         }
 
+        // Everything else in a renamed container is the node of that name in the new one
+        var isGone = gone.ToHashSet();
+        Queue<Node> renamed = new(matches.Keys.Where(n => n.Children.Count > 0));
+        while (renamed.TryDequeue(out var oldParent))
+        {
+            var newParent = matches[oldParent];
+            foreach (var group in oldParent.Children.Where(c => isGone.Contains(c)).GroupBy(c => (c.ShortName, c.Type)))
+            {
+                if (group.ToList() is not [var oldChild] || matches.ContainsKey(oldChild))
+                    continue;
+                var sameNamed = newParent
+                    .Children.Where(c => (c.ShortName, c.Type) == group.Key && !c.IsManual)
+                    .ToList();
+                if (sameNamed is not [var newChild] || newChild.AddedStamp != stamp || !claimed.Add(newChild))
+                    continue;
+                matches[oldChild] = newChild;
+                if (oldChild.Children.Count > 0)
+                    renamed.Enqueue(oldChild);
+            }
+        }
+
         // What the user set on a new node while the parse was drawn stays: a container
         // arranged by then keeps its arrangement and the places in it
         var arrangedByNow = matches.Values.Where(n => n.IsChildrenLayoutCustomized).ToHashSet();
@@ -126,7 +162,8 @@ static class RenameGuess
                 container.IsChildrenLayoutRequired = true;
             }
         }
-        return carried;
+        names = matches.ToDictionary(m => m.Key.Name, m => m.Value.Name);
+        return new(carried, RenamedRefs.CarryLines(model, matches, placed), false);
     }
 
     // The nodes the refresh is about to remove, as StructureService.ClearNotUpdated decides:

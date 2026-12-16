@@ -67,6 +67,60 @@ static class SourceLayout
         model.BumpStructureVersion();
     }
 
+    // A source as the workspace model has it right after a parse, in the form of the source's
+    // own model: what the source's shared files are applied to when they say what its diagram
+    // looks like (ModelFiles.ApplyTo), for Apply to bring into the workspace model. Null when
+    // the model has no such root.
+    public static ModelDto? Parsed(IModel model, string rootName)
+    {
+        if (!model.Nodes.TryGetValue(NodeId.FromName(rootName), out var root))
+            return null;
+        return model.SerializeToDto() with
+        {
+            Nodes =
+            [
+                .. root.DescendantsAndSelfPreOrder()
+                    .Select(n => n == root ? n.ToDto() with { ParentName = "" } : n.ToDto()),
+            ],
+        };
+    }
+
+    // Whether the workspace model names the source's root another way than the source's own
+    // saved model does (a name clash with another source): the source's files then name its
+    // root, and for some languages all in it, by names the workspace model does not have.
+    public static bool IsRootRenamed(ModelDto savedModel, string rootName) =>
+        SourceRootName(savedModel, rootName) is { } ownName && ownName != rootName;
+
+    // Whether the files say something about a node of the source as parsed. They name nodes
+    // as the source's own model does, so they say nothing about a source whose root the
+    // workspace renamed on a name clash (the saved model's names are mapped, see Apply).
+    public static bool IsAbout(Sharing.ModelFiles files, ModelDto parsed)
+    {
+        var said = Sharing.LayoutFile.NodesIn(files.Layout);
+        return said.Count == 0 || parsed.Nodes.Any(n => said.Contains(n.Name));
+    }
+
+    // The source's root, the nodes in it and the lines between them that the user routed or
+    // labelled: what Apply can have brought in. (The root's place among the sources is said
+    // on its container's line, which stays the workspace model's own.)
+    public static RenameGuess.Carried Brought(IModel model, string rootName)
+    {
+        if (!model.Nodes.TryGetValue(NodeId.FromName(rootName), out var root))
+            return RenameGuess.Carried.None;
+        var nodes = root.DescendantsAndSelfPreOrder().ToHashSet();
+        return new(
+            [.. nodes.Select(n => n.Name)],
+            [
+                .. model
+                    .Lines.Values.Where(l =>
+                        (l.HasLabel || l.IsSegmentsUserSet) && nodes.Contains(l.Source) && nodes.Contains(l.Target)
+                    )
+                    .Select(l => l.Id.Value),
+            ],
+            false
+        );
+    }
+
     // The root of the source in its own model: a node of the top level, named as in the
     // workspace model, or the only one of the source's kind there when the workspace renamed it.
     static string? SourceRootName(ModelDto sourceModel, string rootName)

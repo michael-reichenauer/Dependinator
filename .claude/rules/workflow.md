@@ -204,8 +204,9 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   the repo; cannot be tried in a cloud session). Phase 4 (Dec 16): a refresh carries the
   user's part of a node over to the node its code was moved or renamed to (`RenameGuess`,
   for every model), and the sharing dialog lists and removes the layout file's lines about
-  code that is gone. Left: line bends and labels and rules of renamed nodes, the workspace
-  model reading its sources' layout files. Decided: one line per arranged container, hidden nodes shared, rules
+  code that is gone; rules and the labels and bends of lines follow a renamed node too
+  (`RenamedRefs`), and a source new in a workspace model brings what its shared files say
+  (`SourceLayout.Parsed`). Left: same-named notes on two branches. Decided: one line per arranged container, hidden nodes shared, rules
   in a file of their own, no backward compatibility.
 - **AI bulk review** of all or selected open cycles, each answer still signed off by the user.
   Settle first: a cost and time estimate (cents and up to a minute per cycle, ~2 at a time), the

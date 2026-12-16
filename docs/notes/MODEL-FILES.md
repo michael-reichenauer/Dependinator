@@ -173,8 +173,8 @@ Left open:
 - A change of the files that arrives in the middle of a drag reloads the model under it.
 - Lines whose automatic bends were dropped when a container was arranged anew stay straight
   until they are routed again (`LineRoutes`).
-- The workspace model has its own files (`workspace.*`), but does not read the layout files
-  of its sources' own models yet (it still takes their saved models, `SourceLayout`).
+- (Done Dec 16, see "The workspace model and its sources' files" below.) The workspace
+  model has its own files (`workspace.*`) and did not read its sources' files.
 - A failed read or write is reported at every try (a language server that is down, at every edit).
 - An edit in the first moment after a shared model is opened, before its files were read for
   the first time, is replaced by the files.
@@ -248,8 +248,21 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   children came from there. Carried over: alias, colors, icon, hidden or dimmed, a
   container's arrangement, and a node's place when the user arranged its container and that
   is the same or the old one's match (elsewhere the layout owns the places, and a
-  pass-through node has none of its own). Not carried: bends and labels of lines, rules (a rule about a renamed node
-  shows as unresolved).
+  pass-through node has none of its own). Everything else in a renamed container is the
+  node of its name in the new one, also a name that several nodes elsewhere have.
+- **What names the old node follows it** (`RenamedRefs`, Dec 16): rules, dismissed rules,
+  allowed dependencies and accepted cycles name the new node; a line's label goes to the
+  same line of the new node (parked as a pending label when that line is not drawn yet),
+  its bends only when every renamed end got its place back (bends are places). For a
+  shared diagram `RenameGuess.Carried` names the nodes, the line ids and whether rules
+  changed, and `ModelSharing` writes just those over what the files say. Rules follow
+  only after a parse without errors: they are decisions, nothing of the old name is kept
+  for them, and code that is gone may only not compile. A rename seen by a parse with
+  errors (common in the middle of a change) waits in `RenamedRefs.Renames` for the next
+  parse without, and is dropped when the old node is there again by then. Kept in memory
+  only: a restart in between leaves the rule on the old name. A label that was
+  carried is taken off the old line, so none is parked to come back, older than the
+  user's later change, when the rename is undone.
 - **Which nodes go is `ClearNotUpdated`'s question, not the stamp's** (review, Dec 16): a
   container the parser never names itself (an external namespace, made by
   `GetOrCreateParent`) has an old stamp at every refresh and stays while something is in
@@ -299,3 +312,30 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   places the file did not, and then model and file were not in line before either.
 - Not tried in VS Code from a cloud session.
 
+## The workspace model and its sources' files (Dec 16 2026)
+
+- A source that is new in a workspace model brings its own diagram along (`SourceLayout`,
+  `docs/notes/WORKSPACE-MODEL.md`). When the repo has shared files for that source and the
+  user did not keep its diagram personal (`ModelSharing.ReadSharedAsync`), the diagram is
+  what the files say: they are applied to the source as the workspace model just parsed it
+  (`SourceLayout.Parsed`), so it also works where the source's own model was never opened,
+  and for code that is newer than a saved model. Without files the saved model is taken as
+  before. The source's rules are not taken (as before). The files are not taken: when the
+  user kept that source's diagram personal, or has not decided and has a saved model of it
+  (opening that model asks first); for a solution migrated to `.slnx` inside the workspace
+  model (its projects keep what the user set there); and when the workspace model has
+  files of its own the user has not decided about (`HasUndecidedFilesAsync`: on a fresh
+  clone those are the diagram, and what the sources brought would count as an own diagram
+  to ask about).
+- Only when the source is new in the workspace model, like the saved model: later changes
+  of the source's files do not flow into the workspace model, which is a diagram of its own.
+- Names are the source's own: a root the workspace renamed on a name clash
+  (`WorkspaceItems.Renamed`) takes its saved model, which maps the names
+  (`SourceLayout.IsRootRenamed`, and `IsAbout` for files that name no node of the source).
+  Without a saved model the files are applied to the names that fit (in C# all but the root).
+- For a workspace diagram that is itself shared, what came along is marked like a carry
+  (`SourceLayout.Brought`, `ModelSharing.MarkCarried`): written to `workspace.layout` where
+  that file says nothing about those nodes, with the notes and drawn nodes that came along.
+  Before, the next sync applied the files and the brought layout was gone again. Also at
+  the first sync of a diagram the user shares (`isFirstOfShared`: the first parse on a
+  device whose saved model is gone comes before it).

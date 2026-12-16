@@ -26,6 +26,7 @@ public class ModelServiceWorkspaceModelTests
     readonly Mock<IModelListService> modelListService = new();
     readonly Mock<IParserService> parserService = new();
     readonly Mock<IPersistenceService> persistenceService = new();
+    readonly Mock<Dependinator.UI.Modeling.Sharing.IModelSharing> sharing = new();
     readonly Mock<IApplicationEvents> applicationEvents = new();
     readonly List<SolutionParseOptions> parsedOptions = [];
     bool isParserUnreachable; // The parse fails as a whole
@@ -96,7 +97,7 @@ public class ModelServiceWorkspaceModelTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
+            sharing.Object
         );
 
     [Fact]
@@ -601,6 +602,56 @@ public class ModelServiceWorkspaceModelTests
             Assert.Equal(Rect.None, web.Boundary);
             Assert.True(web.Parent.IsChildrenLayoutRequired);
         });
+    }
+
+    // A teammate shared the solution's diagram in the repo: its files say what it looks like,
+    // also on a device where the solution's own model was never opened
+    [Fact]
+    public async Task LoadAsync_ShouldBringTheLayoutOfASourcesSharedFiles()
+    {
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        modelMgr.WithModel(m =>
+        {
+            var core = m.Nodes[NodeId.FromName("Core")];
+            Assert.Equal("The core", core.Alias);
+            Assert.True(core.IsChildrenLayoutCustomized);
+            Assert.Equal(Rect.None, m.Nodes[NodeId.FromName("web.main*ts")].Boundary);
+        });
+        // A shared workspace diagram gets what came along written to its own files
+        sharing.Verify(s =>
+            s.MarkCarried(
+                It.Is<RenameGuess.Carried>(c =>
+                    c.Nodes.Contains("Core") && c.Nodes.Contains("App*sln") && !c.Nodes.Contains("web.main*ts")
+                )
+            )
+        );
+    }
+
+    // The user arranged the solution in its own model and has not said whether to use the
+    // team's files for it: opening that model asks, so the own diagram is what comes along.
+    // And a workspace model with undecided files of its own takes no source's files at all
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LoadAsync_ShouldNotBringASourcesSharedFiles_WhenTheUserHasNotDecided(bool isWorkspaceUndecided)
+    {
+        var teams = SolutionModel("App*sln");
+        teams = teams with { Nodes = [.. teams.Nodes.Select(n => n.Alias is null ? n : n with { Alias = "Team" })] };
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(teams);
+        persistenceService.Setup(p => p.ReadAsync(Solution)).ReturnsAsync(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+        sharing.Setup(s => s.ReadSharedAsync(Solution, true)).ReturnsAsync(isWorkspaceUndecided ? files : null);
+        sharing.Setup(s => s.HasUndecidedFilesAsync(ModelPath)).ReturnsAsync(isWorkspaceUndecided);
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        Assert.Equal("The core", modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
     }
 
     // The solution was migrated to .slnx after the user laid it out as an .sln: the .slnx has no
