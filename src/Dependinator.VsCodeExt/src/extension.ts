@@ -333,6 +333,27 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
         filesWatcher.onDidDelete(onModelFilesEvent);
     };
     watchModelFiles(modelFilesWatcher);
+
+    // The branch that is checked out: a switch that changes neither the code nor the diagram's
+    // files is seen by no other watcher, and the device sync asks which branch its edits are
+    // of. Git replaces .git/HEAD on a checkout. (A worktree's HEAD is outside the folder: there
+    // the sync notices at its next check.)
+    let headTimer: ReturnType<typeof setTimeout> | undefined;
+    const onHeadEvent = (): void => {
+        if (headTimer)
+            clearTimeout(headTimer);
+        headTimer = setTimeout(() => {
+            headTimer = undefined;
+            panel.webview.postMessage({ type: "ui/repoHeadChanged", message: "" });
+        }, 500);
+    };
+    const watchHead = (folder: vscode.Uri): void => {
+        const headWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, ".git/HEAD"));
+        headWatcher.onDidCreate(onHeadEvent);
+        headWatcher.onDidChange(onHeadEvent);
+        modelFilesWatchers.push(headWatcher);
+    };
+    (vscode.workspace.workspaceFolders ?? []).forEach(folder => watchHead(folder.uri));
     // The files are at the root of the repo, which can be above the folder that is open: the
     // pattern above only sees files in the workspace folders.
     let isDisposed = false;
@@ -345,6 +366,7 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
             );
             modelFilesWatchers.push(rootWatcher);
             watchModelFiles(rootWatcher);
+            watchHead(root);
         }
     });
 
@@ -353,6 +375,8 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
             clearTimeout(pendingTimer);
         if (modelFilesTimer)
             clearTimeout(modelFilesTimer);
+        if (headTimer)
+            clearTimeout(headTimer);
         configListener.dispose();
         watcher.dispose();
         isDisposed = true;

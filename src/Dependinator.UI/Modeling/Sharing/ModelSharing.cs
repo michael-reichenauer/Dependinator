@@ -178,6 +178,7 @@ class ModelSharing(
                 Report(path, result.Error);
                 return false;
             }
+            failingPath = null;
             return isParseNeeded;
         }
         catch (Exception e)
@@ -287,12 +288,15 @@ class ModelSharing(
             // its lines waiting there, and the model takes them below. No line about missing
             // code is dropped: this is a guess, not the user's edit.
             var said = LayoutFile.NodesIn(theirs.Layout);
-            var names = carriedOver.Nodes.Where(n => !said.Contains(n)).ToHashSet(StringComparer.Ordinal);
+            var names = carriedOver
+                .Nodes.Where(n => !said.Contains(n))
+                .Concat(carriedOver.Drawn)
+                .ToHashSet(StringComparer.Ordinal);
             var own = model.Nodes.Where(n => names.Contains(n.Name)).ToDictionary(n => n.Name);
             var applied = theirs.ApplyTo(model);
             applied = applied with { Nodes = [.. applied.Nodes.Select(n => own.GetValueOrDefault(n.Name, n))] };
             // Notes, zones and drawn nodes that came along are no nodes of the files yet
-            var all = carriedOver.Nodes.ToHashSet(StringComparer.Ordinal);
+            var all = carriedOver.Nodes.Concat(carriedOver.Drawn).ToHashSet(StringComparer.Ordinal);
             var there = applied.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
             var linked = applied.Links.Select(l => (l.SourceName, l.TargetName)).ToHashSet();
             applied = applied with
@@ -536,9 +540,17 @@ class ModelSharing(
 
     bool IsOpen(string path) => modelMgr.ModelPath == path;
 
+    // The model whose sync failed last and was reported: a sync runs at every edit, and one
+    // message says it until a sync works again (a language server that is down, a folder
+    // that cannot be written). The log has every try.
+    string? failingPath;
+
     void Report(string path, Error error)
     {
         Log.Warn($"Failed to sync the shared files of '{path}': {error.AllMessages()}");
+        if (failingPath == path)
+            return;
+        failingPath = path;
         applicationEvents.TriggerErrorReported(
             $"The diagram's files in the repo could not be read or written. {error.Message}"
         );

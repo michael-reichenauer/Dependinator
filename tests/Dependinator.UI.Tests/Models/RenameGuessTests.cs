@@ -26,7 +26,7 @@ public class RenameGuessTests
         links = [];
         beforeCarry?.Invoke();
         beforeCarry = null;
-        last = RenameGuess.CarryOver(model, out var names);
+        last = RenameGuess.CarryOver(model, structure, out var names);
         var carried = last.Nodes;
         structure.ClearNotUpdated(model);
         last = last with { IsRules = renames.Apply(model, "/repo/App.sln", names) };
@@ -385,6 +385,35 @@ public class RenameGuessTests
 
         Assert.False(last.IsRules);
         Assert.Equal("App.Core.Parser", Assert.Single(model.Rules).FromName);
+    }
+
+    // A note the user drew in a namespace goes with it when the namespace is renamed
+    [Fact]
+    public void CarryOver_ShouldMoveWhatTheUserDrewInARenamedContainer()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"));
+        NodeOf(model, "App.Core").SetAlias("Core");
+        structure.SetNodeDto(
+            model,
+            new()
+            {
+                Name = "note-1",
+                ParentName = "App.Core",
+                Type = "None",
+                IsManual = true,
+                IsNote = true,
+                Boundary = new Rect(5, 5, 80, 40),
+            }
+        );
+
+        Parse(model, Namespace("App"), Namespace("App.Kernel"), Type("App.Kernel.Parser"));
+
+        Assert.Equal(["note-1"], last.Drawn);
+        Assert.Equal("App.Kernel", NodeOf(model, "note-1").Parent.Name);
+        Assert.Equal(new Rect(5, 5, 80, 40), NodeOf(model, "note-1").Boundary);
+        Assert.Equal("Core", NodeOf(model, "App.Kernel").Alias);
+        Assert.DoesNotContain(NodeId.FromName("App.Core"), model.Nodes.Keys);
     }
 
     // What the user set on the new node while the parse was drawn is not replaced

@@ -607,7 +607,7 @@ class ModelService : IModelService, IDisposable
             // Code that was moved or renamed keeps what the user set on it. For a shared
             // diagram that is a change of its files, written like an edit unless the files
             // changed with the code (ModelSharing.MarkCarried).
-            var carried = RenameGuess.CarryOver(model, out var renames);
+            var carried = RenameGuess.CarryOver(model, modelStructureService, out var renames);
             modelStructureService.ClearNotUpdated(model);
             carried = carried with { IsRules = ruleRenames.Apply(model, path, renames) };
             if (!carried.IsEmpty)

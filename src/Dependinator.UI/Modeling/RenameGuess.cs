@@ -17,8 +17,9 @@ namespace Dependinator.UI.Modeling;
 // own arrangement. A node's place is carried when the user arranged its container, and that
 // is the same or the match of the old one; elsewhere the layout places it. What names the old
 // node follows it: rules, allowed dependencies, accepted cycles, and the labels and bends of
-// its lines (RenamedRefs). A container with a note, a zone or a drawn node in it is not
-// followed: the refresh keeps it for what the user drew, so it is not gone.
+// its lines (RenamedRefs). The notes, zones and nodes the user drew in a renamed container
+// are moved to the new one (a refresh keeps a container for what is drawn in it, so without
+// a match it stays, with them).
 static class RenameGuess
 {
     // What a refresh carried over: the names of the nodes that got the user's part of a node
@@ -26,16 +27,27 @@ static class RenameGuess
     // whether rules (or what goes with them) name other nodes now.
     public record Carried(IReadOnlyList<string> Nodes, IReadOnlyList<string> Lines, bool IsRules)
     {
+        // The drawn nodes (notes, zones) that were moved to another container: the shared
+        // files name their old container, which is going, so here the model says where they are
+        public IReadOnlyList<string> Drawn { get; init; } = [];
+
         public static readonly Carried None = new([], [], false);
-        public bool IsEmpty => Nodes.Count == 0 && Lines.Count == 0 && !IsRules;
+        public bool IsEmpty => Nodes.Count == 0 && Lines.Count == 0 && !IsRules && Drawn.Count == 0;
 
         public Carried With(Carried other) =>
-            new([.. Nodes, .. other.Nodes], [.. Lines, .. other.Lines], IsRules || other.IsRules);
+            new([.. Nodes, .. other.Nodes], [.. Lines, .. other.Lines], IsRules || other.IsRules)
+            {
+                Drawn = [.. Drawn, .. other.Drawn],
+            };
     }
 
     // names: each node that is going by its name, with the name of the node it is now. The
     // rules follow by those once the old nodes are removed (RenamedRefs.Renames).
-    public static Carried CarryOver(IModel model, out IReadOnlyDictionary<string, string> names)
+    public static Carried CarryOver(
+        IModel model,
+        IStructureService structure,
+        out IReadOnlyDictionary<string, string> names
+    )
     {
         names = new Dictionary<string, string>();
         var stamp = model.UpdateStamp;
@@ -163,7 +175,19 @@ static class RenameGuess
             }
         }
         names = matches.ToDictionary(m => m.Key.Name, m => m.Value.Name);
-        return new(carried, RenamedRefs.CarryLines(model, matches, placed), false);
+        var lines = RenamedRefs.CarryLines(model, matches, placed);
+
+        // What the user drew in a container goes with it; the old one is then empty and removed
+        List<string> drawn = [];
+        foreach (var (oldNode, newNode) in matches)
+        {
+            foreach (var child in oldNode.Children.Where(c => c.IsManual).ToList())
+            {
+                if (structure.MoveNode(model, child.Name, newNode.Name))
+                    drawn.Add(child.Name);
+            }
+        }
+        return new(carried, lines, false) { Drawn = drawn };
     }
 
     // The nodes the refresh is about to remove, as StructureService.ClearNotUpdated decides:
@@ -181,9 +205,11 @@ static class RenameGuess
             bool isLinked =
                 node.SourceLinks.Any(l => !l.IsManual && l.UpdateStamp == stamp)
                 || node.TargetLinks.Any(l => !l.IsManual && l.UpdateStamp == stamp);
-            // Every child is asked (no short cut), so each node is decided once
+            // Every child is asked (no short cut), so each node is decided once. What the user
+            // drew in it does not count: it keeps the container only while that has no match
+            // to move it to (CarryOver).
             bool result = !node.IsManual && !node.IsRoot && node.UpdateStamp != stamp && !isLinked;
-            foreach (var child in node.Children)
+            foreach (var child in node.Children.Where(c => !c.IsManual))
                 result &= IsGone(child);
             return isGone[node] = result;
         }

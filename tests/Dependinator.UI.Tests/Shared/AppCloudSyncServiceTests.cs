@@ -846,6 +846,31 @@ public class AppCloudSyncServiceTests
         Assert.Equal("The api", code.AliasOf(Api));
     }
 
+    // A branch switch that changes neither code nor diagram is told by VS Code (.git/HEAD):
+    // the check it starts takes the edits that waited for the branch, without the user syncing
+    [Fact]
+    public async Task CheckNow_ShouldTakeWaitingEdits_WhenTheRepoIsBackOnTheirBranch()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
+
+        code.Head = new("main", "111");
+        code.Sut.CheckNow();
+        for (int i = 0; i < 100 && code.Sut.WaitingEdits is not null; i++)
+            await Task.Delay(20);
+
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+    }
+
     // The same code on another branch is the same structure: the branch is in the snapshot's
     // hash, so a device that shows it takes it again and says the new branch.
     [Fact]
