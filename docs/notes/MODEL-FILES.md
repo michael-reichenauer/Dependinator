@@ -85,14 +85,18 @@ the user says so.
   (`ModelFilesService`), in the language server for VS Code and in the web host itself. The
   repo root is the folder with `.git` at or above the model's folder (it can be above the
   workspace folder), the files are `.dependinator/<name>.rules` and `.layout`, and the name is
-  the model's place in the repo: `App` for `App.sln` at the root, `infra.main` for
-  `infra/main.bicep`, `workspace` for the workspace model. An `.sln` and its `.slnx` share
-  their files. A write is a temp file moved in place, leaves a file with the same text alone,
+  the model's place in the repo: `App` for `App.sln` at the root (a solution's is without the
+  extension, so an `.sln` and its `.slnx` share their files), `infra.main.bicep` for
+  `infra/main.bicep`, `workspace` for the workspace model. Two models can still get one name
+  (`infra/main.bicep` and a root `infra.main.bicep`, a root `workspace.sln` and the workspace
+  model): not handled. A write is a temp file moved in place, leaves a file with the same text alone,
   and adds the folder's `.gitattributes` (`*.rules` and `*.layout`: `text eol=lf merge=union`)
   when there is none. A read gives LF line ends whatever the checkout made of them.
 - **Keeping the model and the files the same:** `Modeling/Sharing/ModelSharing.cs`
   (`IModelSharing.SyncAsync`), called by `ModelService` only when no parse is changing the
-  model: after opening a saved model (before the cloud check and the parse), after each parse
+  model: after opening a saved model (after the cloud check and before the parse: applying
+  the files is an edit to the cloud sync, and made before its check a cloud copy with the very
+  same change was a conflict), after each parse
   (a branch switch changes the code and the files, and a first clone has the files before the
   model), after a cloud pull replaced the model, half a second after an edit of the user's
   (`TriggerSave` marks it, the debounced `Save` starts the sync), and when the files changed.
@@ -109,10 +113,18 @@ the user says so.
     thing twice): such a file is applied once and not again until either changes, and the
     user's next edit writes it in order.
   - Lines about code the model does not have are dropped only when an edit is written and the
-    model is all of a parse without errors (`ModelService.isParsedClean`: not a saved model
-    that was not parsed yet, not a parse with `ParseProblems`).
+    model is all of a parse without errors that was made after the files last changed outside
+    the app (`ModelSharing.canDropMissing`, told by `ModelService.isParsedClean` after each
+    parse): a pull brings code and the lines about it together, and until that code is parsed
+    the lines are about nodes the model does not have yet.
+  - The files also carry what the model is parsed from (the sources of a workspace model,
+    test projects). When they change that, `SyncAsync` returns true and the model is parsed
+    again.
+  - An edit made while a sync writes is not lost: the sync then stops before it replaces the
+    model, and the next one starts over from the same files.
 - **When the files changed:** in VS Code the extension watches `**/.dependinator/*.{rules,layout}`
-  and posts `ui/modelFilesChanged` (500 ms after the last event); the web host has no watcher,
+  (and the same folder of a repo root above the workspace folders, which that pattern does not
+  see) and posts `ui/modelFilesChanged` (500 ms after the last event); the web host has no watcher,
   so `SharingIndicator` asks every 2 s whether the files are as they were
   (`SyncSharedFilesIfChangedAsync`, one read and a text compare). The app's own writes come
   back the same way and say nothing new.
@@ -146,7 +158,9 @@ What to know:
   changed the same lines of a file shows a conflict on GitHub, although `git merge` on a
   machine resolves it. Changes to different lines merge everywhere.
 - The dev host's own models are in this repo: sharing one there writes `.dependinator/` here.
-  The e2e test (`ShareInRepoTests`) shares the sample Bicep deployment and removes its files.
+  The e2e test (`ShareInRepoTests`) shares `examples/bicep/webshop.bicep` and removes its
+  files. No other e2e test may open that model on its own: while the files are there it is a
+  shared diagram to every test (they run two at a time).
 - In a cloud session the dev host's model paths are `/workspaces/Dependinator/...` while its
   workspace folder is the real path, so a model is "not in the workspace" and cannot be
   shared: bind-mount the repo at `/workspaces/Dependinator` and start the host from there.

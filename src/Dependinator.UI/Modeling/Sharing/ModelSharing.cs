@@ -70,9 +70,11 @@ interface IModelSharing
     // Reads the files and brings them and the model in line: an edit made here since the last
     // sync is written (merged with what the files got meanwhile), and what the files say that
     // the model does not is given to the model (reloadAsync loads the changed model).
-    // canDropMissing: the model is all of a parse without errors, so what the files say about
-    // code that is not in it can go when the user's edit is written.
-    Task SyncAsync(string path, bool canDropMissing, Func<ModelDto, Task> reloadAsync);
+    // parsedClean: said after a parse of the model, true when the model is now all of a parse
+    // without errors; null when no parse ended since the last sync.
+    // True when the files changed what the model is parsed from (the sources of a workspace
+    // model, test projects): the model is to be parsed again.
+    Task<bool> SyncAsync(string path, bool? parsedClean, Func<ModelDto, Task> reloadAsync);
 
     // Whether the repo's files are no longer as they were at the last sync (changed, added or
     // removed): a cheap look for a host that is not told of file changes (the web host).
@@ -104,13 +106,20 @@ class ModelSharing(
     string syncedPath = "";
     bool isEdited;
 
+    // The model is all of a parse without errors, made after the files last changed outside
+    // the app: only then is code that the model does not have really gone, and what the files
+    // say about it can go when the user's next edit is written. A pull brings code and the
+    // files' lines about it together, and until that code is parsed the lines are about nodes
+    // the model does not have yet.
+    bool canDropMissing;
+
     public SharingState State { get; private set; } = SharingState.Unavailable;
 
     public bool IsWritePending => isEdited && State.Status == SharingStatus.Shared;
 
     public void Clear()
     {
-        (syncedFiles, syncedModelFiles, syncedPath, isEdited) = (null, null, "", false);
+        (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, "", false, false);
         SetState(SharingState.Unavailable);
     }
 
@@ -121,22 +130,28 @@ class ModelSharing(
             SetState(State with { HasOwnContent = true });
     }
 
-    public async Task SyncAsync(string path, bool canDropMissing, Func<ModelDto, Task> reloadAsync)
+    public async Task<bool> SyncAsync(string path, bool? parsedClean, Func<ModelDto, Task> reloadAsync)
     {
         if (!CanBeShared(path))
-            return;
+            return false;
 
         await gate.WaitAsync();
         try
         {
-            if (await SyncFilesAsync(path, canDropMissing, reloadAsync) is Error e)
-                Report(path, e);
+            var result = await SyncFilesAsync(path, parsedClean, reloadAsync);
+            if (result is not bool isParseNeeded)
+            {
+                Report(path, result.Error);
+                return false;
+            }
+            return isParseNeeded;
         }
         catch (Exception e)
         {
             // In VS Code the files are read and written by the language server, where a lost
             // call throws
             Report(path, new Error(e));
+            return false;
         }
         finally
         {
@@ -144,27 +159,27 @@ class ModelSharing(
         }
     }
 
-    async Task<Result> SyncFilesAsync(string path, bool canDropMissing, Func<ModelDto, Task> reloadAsync)
+    async Task<Result<bool>> SyncFilesAsync(string path, bool? parsedClean, Func<ModelDto, Task> reloadAsync)
     {
         if (!IsOpen(path))
-            return Result.Ok;
+            return false;
         var readResult = await ReadFilesAsync(path);
         if (readResult is not Found(var found, var choice))
             return readResult.Error;
         if (!IsOpen(path))
-            return Result.Ok; // Another model was opened meanwhile
+            return false; // Another model was opened meanwhile
         if (syncedPath != path)
-            (syncedFiles, syncedModelFiles, syncedPath, isEdited) = (null, null, path, false);
+            (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, path, false, false);
 
         if (!found.IsInRepo)
         {
             SetState(SharingState.Unavailable);
-            return Result.Ok;
+            return false;
         }
         if (!found.IsShared || choice == SharingChoice.Personal)
         {
             // Nothing to keep in line. Files that come later (a pull, a branch) are new to the model
-            (syncedFiles, syncedModelFiles, isEdited) = (null, null, false);
+            (syncedFiles, syncedModelFiles, isEdited, canDropMissing) = (null, null, false, false);
             var status = choice == SharingChoice.Personal ? SharingStatus.Personal : SharingStatus.NotShared;
             // Looked at once per model: an edit says so from then on (MarkEdited)
             var hasOwnContent =
@@ -175,11 +190,14 @@ class ModelSharing(
                         : ModelFiles.Of(Capture().Model).HasContent
                 );
             SetState(StateOf(found, status) with { HasOwnContent = hasOwnContent });
-            return Result.Ok;
+            return false;
         }
 
         var theirs = new ModelFiles(found.Rules ?? "", found.Layout ?? "");
         var (model, wasEdited) = Capture();
+        // Changed outside the app: about code that may not be parsed yet
+        if (theirs != syncedFiles)
+            canDropMissing = false;
 
         if (choice != SharingChoice.Shared)
         {
@@ -189,7 +207,7 @@ class ModelSharing(
             {
                 isEdited = false;
                 SetState(StateOf(found, SharingStatus.TeamFilesWaiting));
-                return Result.Ok;
+                return false;
             }
             await SetConfigChoiceAsync(path, SharingChoice.Shared);
         }
@@ -216,20 +234,35 @@ class ModelSharing(
                 modelFiles = files; // Nothing changed since they were brought in line
         }
 
+        var isParseNeeded = false;
         if (modelFiles != files)
         {
             if (!IsOpen(path))
-                return Result.Ok;
+                return false;
+            if (isEdited)
+            {
+                // Edited again while the files were written: the model is not replaced by what
+                // it was before that edit. The next sync starts over from the same files as
+                // this one did, with the model as it is then.
+                return false;
+            }
             // Edited, as the cloud sync sees it: the copy in the cloud gets what the team changed
-            await reloadAsync(files.ApplyTo(model) with { HasUserEdits = true });
+            var applied = files.ApplyTo(model) with { HasUserEdits = true };
+            await reloadAsync(applied);
             if (!IsOpen(path))
-                return Result.Ok;
-            modelFiles = ModelFiles.Of(Capture().Model, files);
+                return false;
+            // An edit made during the reload stays to be written (the mark is left)
+            modelFiles = ModelFiles.Of(Capture(isSyncOfEdits: false).Model, files);
+            isParseNeeded = !IsParsedTheSame(model, applied);
         }
 
         (syncedFiles, syncedModelFiles) = (files, modelFiles);
+        if (isParseNeeded)
+            canDropMissing = false;
+        else if (parsedClean is { } isClean)
+            canDropMissing = isClean;
         SetState(StateOf(found, SharingStatus.Shared));
-        return Result.Ok;
+        return isParseNeeded;
     }
 
     public async Task<bool> HaveFilesChangedAsync(string path)
@@ -271,6 +304,11 @@ class ModelSharing(
             (syncedFiles, syncedModelFiles, syncedPath) = (files, files, path);
             SetState(StateOf(found, SharingStatus.Shared) with { HasTeamFiles = true });
             return Result.Ok;
+        }
+        catch (Exception e)
+        {
+            // In VS Code a lost call to the language server throws
+            return new Error("The language server could not be reached.", e);
         }
         finally
         {
@@ -320,13 +358,23 @@ class ModelSharing(
 
     // The model as it is saved, and whether the user edited it since the last sync (which this
     // sync then covers).
-    (ModelDto Model, bool WasEdited) Capture()
+    (ModelDto Model, bool WasEdited) Capture(bool isSyncOfEdits = true)
     {
         using var model = modelMgr.UseModel();
         var wasEdited = isEdited;
-        isEdited = false;
+        if (isSyncOfEdits)
+            isEdited = false;
         return (model.SerializeToDto(), wasEdited);
     }
+
+    // Whether two forms of the model are parsed from the same: the files also carry which
+    // sources a workspace model is made of and whether test projects are in it.
+    static bool IsParsedTheSame(ModelDto model1, ModelDto model2) =>
+        model1.IncludeTestProjects == model2.IncludeTestProjects
+        && model1
+            .WorkspaceSources.Select(s => (s.Path, s.IsIncluded))
+            .Order()
+            .SequenceEqual(model2.WorkspaceSources.Select(s => (s.Path, s.IsIncluded)).Order());
 
     Task SetConfigChoiceAsync(string path, SharingChoice choice) =>
         configService.SetAsync(config =>

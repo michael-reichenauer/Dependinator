@@ -204,6 +204,40 @@ function isAutoRefreshRelevant(uri: vscode.Uri): boolean {
 }
 
 /**
+ * The roots of the git repos that the workspace folders are inside of (not the folders that are
+ * repo roots themselves): the nearest folder above each that has a `.git`.
+ */
+async function repoRootsAboveWorkspace(): Promise<vscode.Uri[]> {
+    const roots = new Map<string, vscode.Uri>();
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        let current = folder.uri;
+        let isWorkspaceFolder = true;
+        for (;;) {
+            if (await exists(vscode.Uri.joinPath(current, ".git"))) {
+                if (!isWorkspaceFolder)
+                    roots.set(current.toString(), current);
+                break;
+            }
+            const parent = vscode.Uri.joinPath(current, "..");
+            if (parent.path === current.path)
+                break;
+            current = parent;
+            isWorkspaceFolder = false;
+        }
+    }
+    return [...roots.values()];
+}
+
+async function exists(uri: vscode.Uri): Promise<boolean> {
+    try {
+        await vscode.workspace.fs.stat(uri);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Watches workspace source files and, a few seconds after the last change, asks the webview UI
  * to refresh (same as the Refresh toolbar button), or, with auto refresh off, to show that the
  * source has changed. Switching auto refresh back on refreshes changes seen while it was off.
@@ -292,9 +326,27 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
             panel.webview.postMessage({ type: "ui/modelFilesChanged", message: "" });
         }, 500);
     };
-    modelFilesWatcher.onDidCreate(onModelFilesEvent);
-    modelFilesWatcher.onDidChange(onModelFilesEvent);
-    modelFilesWatcher.onDidDelete(onModelFilesEvent);
+    const modelFilesWatchers = [modelFilesWatcher];
+    const watchModelFiles = (filesWatcher: vscode.FileSystemWatcher): void => {
+        filesWatcher.onDidCreate(onModelFilesEvent);
+        filesWatcher.onDidChange(onModelFilesEvent);
+        filesWatcher.onDidDelete(onModelFilesEvent);
+    };
+    watchModelFiles(modelFilesWatcher);
+    // The files are at the root of the repo, which can be above the folder that is open: the
+    // pattern above only sees files in the workspace folders.
+    let isDisposed = false;
+    void repoRootsAboveWorkspace().then(roots => {
+        if (isDisposed)
+            return;
+        for (const root of roots) {
+            const rootWatcher = vscode.workspace.createFileSystemWatcher(
+                new vscode.RelativePattern(root, ".dependinator/*.{rules,layout}")
+            );
+            modelFilesWatchers.push(rootWatcher);
+            watchModelFiles(rootWatcher);
+        }
+    });
 
     return new vscode.Disposable(() => {
         if (pendingTimer)
@@ -303,7 +355,8 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
             clearTimeout(modelFilesTimer);
         configListener.dispose();
         watcher.dispose();
-        modelFilesWatcher.dispose();
+        isDisposed = true;
+        modelFilesWatchers.forEach(filesWatcher => filesWatcher.dispose());
     });
 }
 

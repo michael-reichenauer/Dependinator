@@ -169,8 +169,8 @@ class ModelService : IModelService, IDisposable
     bool isNestPending;
 
     // The model is all of a parse that had no errors (not what was saved of an earlier one,
-    // maybe of another branch, and not what a broken build left of it): only then is code that
-    // the model does not have really gone, and what the shared files say about it can go too.
+    // maybe of another branch, and not what a broken build left of it), which the sync of a
+    // shared model's files is told after each parse (ModelSharing.canDropMissing).
     bool isParsedClean;
     readonly Debouncer saveDebouncer = new();
     readonly Debouncer viewSaveDebouncer = new();
@@ -340,7 +340,7 @@ class ModelService : IModelService, IDisposable
             var modelInfo = await LoadCachedModelDataAsync(modelPath, modelDto);
             // What was edited on the other device goes into the repo's files of a shared model
             sharing.MarkEdited();
-            await SyncSharedFilesInGateAsync(modelPath);
+            await SyncSharedFilesInGateAsync(modelPath, isAfterParse: true);
             RefreshAsync().RunInBackground();
             return modelInfo;
         }
@@ -422,7 +422,7 @@ class ModelService : IModelService, IDisposable
                 if (parsedModelInfo is ModelInfo)
                 {
                     MarkParsed(isAllParsed: true);
-                    await SyncSharedFilesInGateAsync(path);
+                    await SyncSharedFilesInGateAsync(path, isAfterParse: true);
                 }
             }
             finally
@@ -459,13 +459,18 @@ class ModelService : IModelService, IDisposable
         return modelMgr.ModelPath == path ? await RefreshAsync() : Result.Ok;
     }
 
-    // First what the repo's files of a shared model say (they can be newer than what was saved
-    // here: a pull while the app was closed), then the cloud copy. No parse of the model runs
-    // meanwhile: each waits for this.
+    // The cloud copy first, then what the repo's files of a shared model say (they can be
+    // newer than what was saved here: a pull while the app was closed). In that order, since
+    // applying the files is an edit to the cloud sync: made before its check, a cloud copy
+    // that another device pushed with the very same change was a conflict to resolve. A copy
+    // that is pulled is brought in line with the files as it replaces the model
+    // (ReplaceCurrentModelAsync). No parse of the model runs meanwhile: each waits for this.
     async Task<bool> PullNewerCopiesAsync(string path)
     {
+        if (await PullNewerCloudCopyAsync(path))
+            return true;
         await SyncSharedFilesInGateAsync(path);
-        return await PullNewerCloudCopyAsync(path);
+        return false;
     }
 
     async Task<bool> PullNewerCloudCopyAsync(string path)
@@ -625,7 +630,7 @@ class ModelService : IModelService, IDisposable
 
         // The parse can have brought the code that the shared files arrange (a branch switch
         // changes both, a first clone has the files before the model)
-        await SyncSharedFilesInGateAsync(path);
+        await SyncSharedFilesInGateAsync(path, isAfterParse: true);
 
         // A refresh runs in the background, so say what it changed (nothing: stay quiet), and
         // whether that broke or made a cycle.
@@ -1381,8 +1386,17 @@ class ModelService : IModelService, IDisposable
 
     // Called where no parse can change the model meanwhile: with the refresh gate, in the first
     // parse of a model, or before a model's first refresh starts.
-    Task SyncSharedFilesInGateAsync(string path) =>
-        sharing.SyncAsync(path, isParsedClean, modelDto => LoadCachedModelDataAsync(path, modelDto));
+    // isAfterParse: a parse (or a copy that replaced the model) has just changed what the
+    // model is made of.
+    async Task SyncSharedFilesInGateAsync(string path, bool isAfterParse = false)
+    {
+        bool isParseNeeded = await sharing.SyncAsync(path, isAfterParse ? isParsedClean : null, modelDto =>
+            LoadCachedModelDataAsync(path, modelDto)
+        );
+        // The files changed what the model is parsed from (a teammate took test projects in)
+        if (isParseNeeded)
+            RefreshAsync().RunInBackground();
+    }
 
     // A parse succeeded. isAllParsed: of all the model's sources, not only the ones whose
     // files changed (the others are then as they were).

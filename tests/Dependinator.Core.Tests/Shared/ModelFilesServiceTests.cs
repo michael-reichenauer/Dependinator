@@ -102,8 +102,9 @@ public class ModelFilesServiceTests : IDisposable
     [Theory]
     [InlineData("App.sln", "App")]
     [InlineData("App.slnx", "App")]
-    [InlineData("infra/main.bicep", "infra.main")]
-    [InlineData("src/web/tsconfig.json", "src.web.tsconfig")]
+    [InlineData("infra/main.bicep", "infra.main.bicep")]
+    [InlineData("App.bicep", "App.bicep")]
+    [InlineData("src/web/tsconfig.json", "src.web.tsconfig.json")]
     [InlineData(".workspace", "workspace")]
     [InlineData("src/.workspace", "src.workspace")]
     public async Task ReadAsync_ShouldNameTheFilesByTheModelsPlaceInTheRepo(string modelPath, string name)

@@ -17,6 +17,7 @@ public class ModelSharingTests
     (string Rules, string Layout)? repoFiles;
     bool isInRepo = true;
     int writeCount;
+    Action? whileWriting;
     readonly Config config = new();
     ModelDto model = Parsed();
     string openPath = Path;
@@ -46,6 +47,7 @@ public class ModelSharingTests
                 {
                     repoFiles = (rules, layout);
                     writeCount++;
+                    whileWriting?.Invoke();
                     return Result.Ok;
                 }
             );
@@ -86,7 +88,7 @@ public class ModelSharingTests
         );
     }
 
-    Task SyncAsync(bool canDropMissing = false) => sharing.SyncAsync(Path, canDropMissing, reloaded =>
+    Task<bool> SyncAsync(bool? parsedClean = null) => sharing.SyncAsync(Path, parsedClean, reloaded =>
         {
             model = reloaded;
             reloads.Add(reloaded);
@@ -320,18 +322,85 @@ public class ModelSharingTests
         await SyncAsync();
         Assert.Equal(SharingStatus.Shared, sharing.State.Status);
 
+        // Not parsed yet, or parsed with errors: the code may only be missing for now
         Edit(m => WithAlias(m, "App.Core", "The core"));
-        await SyncAsync(canDropMissing: false);
+        await SyncAsync();
         Assert.Contains("Was here", repoFiles!.Value.Layout);
+        await SyncAsync(parsedClean: false);
+        Edit(m => WithAlias(m, "App.Core", "The core 2"));
+        await SyncAsync();
+        Assert.Contains("Was here", repoFiles.Value.Layout);
 
-        await SyncAsync(canDropMissing: true); // No edit: nothing is written
+        await SyncAsync(parsedClean: true); // No edit: nothing is written
         Assert.Contains("Was here", repoFiles.Value.Layout);
 
         Edit(m => WithAlias(m, "App.UI", "The screens"));
-        await SyncAsync(canDropMissing: true);
+        await SyncAsync();
         Assert.DoesNotContain("Was here", repoFiles.Value.Layout);
-        Assert.Contains("The core", repoFiles.Value.Layout);
+        Assert.Contains("The core 2", repoFiles.Value.Layout);
         Assert.Empty(reloads);
+    }
+
+    // A pull brings new code and the files' lines about it: until that code is parsed, the
+    // lines are about nodes the model does not have yet, and an edit must not remove them
+    [Fact]
+    public async Task SyncAsync_ShouldKeepLinesOfCodeThatAPullBrought_UntilItIsParsed()
+    {
+        await ShareAsync();
+        await SyncAsync(parsedClean: true);
+
+        Pull(m => WithAlias(m with { Nodes = [.. m.Nodes, Node("App.New", "App")] }, "App.New", "Pulled"));
+        await SyncAsync(); // The file watcher
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync();
+        Assert.Contains("Pulled", repoFiles!.Value.Layout);
+
+        // Parsed: the node is there and gets what the file says
+        model = model with { Nodes = [.. model.Nodes, Node("App.New", "App")] };
+        await SyncAsync(parsedClean: true);
+        Assert.Equal("Pulled", model.Nodes.Single(n => n.Name == "App.New").Alias);
+    }
+
+    // A teammate took the test projects in: the model is to be parsed with them
+    [Fact]
+    public async Task SyncAsync_ShouldAskForAParse_WhenTheFilesChangeWhatTheModelIsParsedFrom()
+    {
+        await ShareAsync();
+        Assert.False(await SyncAsync(parsedClean: true));
+
+        Pull(m => m with { IncludeTestProjects = true });
+        Assert.True(await SyncAsync());
+        Assert.True(Assert.Single(reloads).IncludeTestProjects);
+
+        // ... and nothing of the files goes before that parse
+        Assert.False(await SyncAsync());
+    }
+
+    // The user goes on editing while an edit is written with what a pull brought: the model
+    // is not put back to what it was before the second edit
+    [Fact]
+    public async Task SyncAsync_ShouldKeepAnEditMadeWhileTheFilesAreWritten()
+    {
+        await ShareAsync();
+        Pull(m => WithAlias(m, "App.UI", "The screens"));
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        whileWriting = () =>
+        {
+            whileWriting = null;
+            Edit(m => WithAlias(m, "App.Shared", "Second edit"));
+        };
+
+        await SyncAsync();
+        Assert.Empty(reloads);
+        Assert.True(sharing.IsWritePending);
+
+        await SyncAsync();
+        var reloaded = Assert.Single(reloads);
+        Assert.Equal("The screens", reloaded.Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.Equal("The core", reloaded.Nodes.Single(n => n.Name == "App.Core").Alias);
+        Assert.Equal("Second edit", reloaded.Nodes.Single(n => n.Name == "App.Shared").Alias);
+        Assert.Contains("Second edit", repoFiles!.Value.Layout);
+        Assert.Contains("The screens", repoFiles.Value.Layout);
     }
 
     // A merge can leave a thing twice (the last line wins): such a file is applied once, and

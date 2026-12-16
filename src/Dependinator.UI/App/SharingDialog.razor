@@ -144,8 +144,15 @@
   async Task ShareAsync()
   {
     (isBusy, error) = (true, null);
-    var result = await modelService.ShareInRepoAsync();
-    isBusy = false;
+    Result result;
+    try
+    {
+      result = await modelService.ShareInRepoAsync();
+    }
+    finally
+    {
+      isBusy = false;
+    }
     if (result is Error e)
     {
       error = e.Message;
@@ -162,8 +169,14 @@
   async Task ChooseAsync(SharingChoice choice)
   {
     (isBusy, error) = (true, null);
-    await modelService.SetSharingChoiceAsync(choice);
-    isBusy = false;
+    try
+    {
+      await modelService.SetSharingChoiceAsync(choice);
+    }
+    finally
+    {
+      isBusy = false;
+    }
     Close();
   }
 

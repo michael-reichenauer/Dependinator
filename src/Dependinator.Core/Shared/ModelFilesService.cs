@@ -135,16 +135,20 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
     }
 
     // The name of a model's files, the same on every teammate's machine: the model file's name
-    // without its extension, after its folders below the repo root ("App" for App.sln at the
-    // root, "infra.main" for infra/main.bicep, "workspace" for the workspace model). An .sln
-    // and the .slnx it was migrated to share their files.
+    // after its folders below the repo root ("infra.main.bicep" for infra/main.bicep,
+    // "web.tsconfig.json" for web/tsconfig.json), "workspace" for a workspace model. A
+    // solution's is without the extension ("App" for App.sln), so an .sln and the .slnx it was
+    // migrated to share their files.
     internal static string FilesName(string repoRoot, string modelFullPath)
     {
         var relative = Path.GetRelativePath(repoRoot, modelFullPath);
         var parts = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var fileName = parts[^1];
-        var stem = ModelPaths.IsWorkspace(modelFullPath) ? "workspace" : Path.GetFileNameWithoutExtension(fileName);
-        return string.Join('.', [.. parts[..^1], stem]);
+        var name =
+            ModelPaths.IsWorkspace(modelFullPath) ? "workspace"
+            : ModelPaths.IsSolution(modelFullPath) ? Path.GetFileNameWithoutExtension(fileName)
+            : fileName;
+        return string.Join('.', [.. parts[..^1], name]);
     }
 
     // The text of a file with the line ends the app writes (a checkout can have made them
