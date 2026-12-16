@@ -555,8 +555,10 @@ there is no conflict any more. The lessons of that design that still hold are ke
   sync holds its locks meanwhile). A rebase or a bisect detaches the head while it runs: its
   branch is read from git's own note (`rebase-merge/head-name`, `rebase-apply/head-name`,
   `BISECT_START`). Any other detached head is code of no branch (taking the branch last
-  synced as stamped a checked out `origin/x` as `main`): stamped with its commit only, no new
-  question, but edits that already wait stay waiting. Only `refs/heads/<name>` and a 40 or 64 digit hex
+  synced as stamped a checked out `origin/x` as `main`): the snapshot is stamped with its
+  commit only, a cloud part of any branch waits (`WaitingEdits.OwnBranch` ""), and a part
+  stored from there keeps the branch it had (stored without one, a device on another branch
+  took its edits without a question). Only `refs/heads/<name>` and a 40 or 64 digit hex
   commit are taken from the repo's files: what HEAD says is a path that is read, and what is
   read is sent to the cloud. A reftable repo (`refs/heads/.invalid`) reads as no repo.
 - **Edits of another branch wait** (`WaitingEdits`, the same day): on a parsing device whose
@@ -564,7 +566,7 @@ there is no conflict any more. The lessons of that design that still hold are ke
   files), a cloud part of another branch that would change the model is not merged and nothing
   of the model is synced, until the user takes it from the sync menu (`TakeWaitingEditsAsync`,
   remembered per part version in memory; the mark covers it after) or the repo is on that
-  branch. Not asked for a personal diagram, a detached head, a part without a branch, or edits
+  branch. Not asked for a personal diagram, a part without a branch, or edits
   that change nothing here. While they wait the cloud is not asked again for the same part.
   A part that another device stores while this one sends its own (the refused push's answer)
   is held back the same way.

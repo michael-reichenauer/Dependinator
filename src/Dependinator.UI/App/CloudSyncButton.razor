@@ -54,8 +54,16 @@
                 {
                     <div class="dep-cloud__line" data-testid="cloud-waiting-edits">
                         <span>
-                            This repo is on <b>@Waiting.OwnBranch</b>. Switch to <b>@Waiting.Branch</b> and they are
-                            taken by themselves, or take them here: they are written to this branch's files.
+                            @if (Waiting.OwnBranch == "")
+                            {
+                                <text>This repo is on no branch (a detached head). </text>
+                            }
+                            else
+                            {
+                                <text>This repo is on <b>@Waiting.OwnBranch</b>. </text>
+                            }
+                            Switch to <b>@Waiting.Branch</b> and they are taken by themselves, or take them here:
+                            they are written to the diagram's files as they are checked out now.
                         </span>
                     </div>
                 }
@@ -72,7 +80,7 @@
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
                                    StartIcon="@Icons.Material.Outlined.CloudDownload" OnClick="TakeWaitingEditsAsync"
                                    data-testid="cloud-take-edits">
-                            Take them on @Waiting.OwnBranch
+                            @(Waiting.OwnBranch == "" ? "Take them here" : $"Take them on {Waiting.OwnBranch}")
                         </MudButton>
                     }
                     else if (CurrentCloudSyncState is CloudSyncState.HasLocalChanges or CloudSyncState.HasRemoteChanges)

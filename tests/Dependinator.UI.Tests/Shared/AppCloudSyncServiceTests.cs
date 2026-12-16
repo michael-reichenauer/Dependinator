@@ -922,7 +922,41 @@ public class AppCloudSyncServiceTests
         AssertOk(await code.Sut.SyncNowAsync());
 
         Assert.Equal(new ParsedFromDto("", "222"), cloud.Snapshot!.Model.ParsedFrom);
-        Assert.Null(cloud.UserPart!.Branch);
+        // The part keeps the branch it had: without one, a device on another branch would
+        // take its edits without a question
+        Assert.Equal("main", cloud.UserPart!.Branch);
+        Assert.Contains("The core", cloud.UserPart.Layout);
+    }
+
+    // A detached head is on no branch: edits of a branch are not written into whatever is
+    // checked out there, whether they waited before or arrive now.
+    [Fact]
+    public async Task Sync_ShouldLeaveEditsOfABranchWaiting_WhenTheHeadIsDetached()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("", "222");
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(new WaitingEdits("main", "", cloud.UserPart!.Version), code.Sut.WaitingEdits);
+
+        // One more edit there: a new version of the part, which waits as well
+        viewer.SetAlias(Core, "The core");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(new WaitingEdits("main", "", cloud.UserPart!.Version), code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+
+        code.Head = new("main", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+        Assert.Equal("The core", code.AliasOf(Core));
     }
 
     // The cloud keeps a snapshot's hash where only plain letters go

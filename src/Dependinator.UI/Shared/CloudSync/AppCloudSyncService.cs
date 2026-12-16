@@ -466,21 +466,21 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         bool isShared = modelService.Sharing.Status == SharingStatus.Shared;
 
         // Whether a cloud's part is of another branch than this repo's, for a diagram whose
-        // edits are written to the repo's files (see below)
+        // edits are written to the repo's files (see below). A detached head is on no branch,
+        // so another one than any: the files it writes to are of whatever is checked out next.
         bool IsOfAnotherBranch(CloudUserPart part) =>
             isShared
-            && ownBranch != ""
+            && head != RepoHead.None
             && part.Branch is { Length: > 0 } partBranch
             && partBranch != ownBranch
             && part.Version != takenEditsVersion;
 
-        // The same edits still wait for the same branch: not asked for again. Nor are they
-        // let through while the head is on no branch.
+        // The same edits still wait for the same branch: not asked for again
         if (
             WaitingEdits is { } waiting
             && isShared
             && waiting.Version == cloud?.UserPartVersion
-            && (waiting.OwnBranch == ownBranch || ownBranch == "")
+            && waiting.OwnBranch == ownBranch
         )
             return Result.Ok;
 
@@ -589,10 +589,20 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
         // read for it (above). Sent the other way round, a sync that failed between the two
         // left this device's own snapshot to be read as the cloud's side the next time.
         ModelFiles merged = Merge(mark, ours, theirFiles);
-        string? editsBranch = (isParsedHere ? ownBranch : source?.Branch) is { Length: > 0 } branch ? branch : null;
+        // The branch the stored part is said to be of. A detached head says none of its
+        // own and leaves the part's as it is: without one, a device on another branch would
+        // take the part's edits without a question.
+        string? EditsBranch() =>
+            (isParsedHere ? ownBranch : source?.Branch) is { Length: > 0 } branch ? branch
+            : isParsedHere && head != RepoHead.None ? theirs.Branch ?? LastBranch()
+            : null;
+
+        // A part known from the mark alone comes without its branch: this device stored or
+        // merged it on the branch it last synced as
+        string? LastBranch() => mark?.ParsedFrom?.Branch is { Length: > 0 } last ? last : null;
         for (int attempt = 1; !theirs.Exists || merged != FilesOf(theirs); attempt++)
         {
-            var pushResult = await cloudSyncService.PushUserPartAsync(modelPath, theirs.Version, merged, editsBranch);
+            var pushResult = await cloudSyncService.PushUserPartAsync(modelPath, theirs.Version, merged, EditsBranch());
             if (pushResult is not CloudUserPartResult pushed)
                 return pushResult.Error;
             theirs = pushed.Current;
