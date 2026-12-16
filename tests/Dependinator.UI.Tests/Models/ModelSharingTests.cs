@@ -194,7 +194,6 @@ public class ModelSharingTests
 
         var reloaded = Assert.Single(reloads);
         Assert.Equal("The screens", reloaded.Nodes.Single(n => n.Name == "App.UI").Alias);
-        Assert.True(reloaded.HasUserEdits); // The cloud copy is to get it too
         Assert.Equal(0, writeCount);
 
         // In line now: nothing more to do
@@ -359,6 +358,22 @@ public class ModelSharingTests
         model = model with { Nodes = [.. model.Nodes, Node("App.New", "App")] };
         await SyncAsync(parsedClean: true);
         Assert.Equal("Pulled", model.Nodes.Single(n => n.Name == "App.New").Alias);
+    }
+
+    // The parse can have started before the pull: the sync after it is the first to see the
+    // files, and the code they are about is not in the model yet
+    [Fact]
+    public async Task SyncAsync_ShouldKeepLinesOfCodeThatAPullBrought_WhenAParseEndsRightAfterIt()
+    {
+        await ShareAsync();
+        await SyncAsync(parsedClean: true);
+
+        Pull(m => WithAlias(m with { Nodes = [.. m.Nodes, Node("App.New", "App")] }, "App.New", "Pulled"));
+        await SyncAsync(parsedClean: true);
+        Edit(m => WithAlias(m, "App.Core", "The core"));
+        await SyncAsync();
+
+        Assert.Contains("Pulled", repoFiles!.Value.Layout);
     }
 
     // A teammate took the test projects in: the model is to be parsed with them

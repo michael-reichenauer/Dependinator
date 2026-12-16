@@ -94,9 +94,9 @@ the user says so.
   when there is none. A read gives LF line ends whatever the checkout made of them.
 - **Keeping the model and the files the same:** `Modeling/Sharing/ModelSharing.cs`
   (`IModelSharing.SyncAsync`), called by `ModelService` only when no parse is changing the
-  model: after opening a saved model (after the cloud check and before the parse: applying
-  the files is an edit to the cloud sync, and made before its check a cloud copy with the very
-  same change was a conflict), after each parse
+  model: after opening a saved model (before the cloud check and the parse; what the files
+  changed is marked as an edit for the cloud sync only after that check, since marked before
+  it a cloud copy with the very same change was a conflict), after each parse
   (a branch switch changes the code and the files, and a first clone has the files before the
   model), after a cloud pull replaced the model, half a second after an edit of the user's
   (`TriggerSave` marks it, the debounced `Save` starts the sync), and when the files changed.
@@ -179,7 +179,12 @@ Left open:
   of its sources' own models yet (it still takes their saved models, `SourceLayout`).
 - A failed read or write is reported at every try (a language server that is down, at every edit).
 - The cloud copy of a shared model is still the whole document: an edit on another device is
-  pulled, then written to the files; both changed is the cloud sync's conflict dialog. Phase 3.
+  pulled, then written to the files, as the whole diagram of that device. If the files here
+  got a teammate's change meanwhile (a pull) that the other device does not have, the written
+  files take it back (it shows as a change in git). Both edited is the cloud sync's conflict
+  dialog. Phase 3 syncs line by line.
+- An edit in the first moment after a shared model is opened, before its files were read for
+  the first time, is replaced by the files.
 
 ## Next
 

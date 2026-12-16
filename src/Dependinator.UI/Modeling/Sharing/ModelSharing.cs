@@ -195,8 +195,10 @@ class ModelSharing(
 
         var theirs = new ModelFiles(found.Rules ?? "", found.Layout ?? "");
         var (model, wasEdited) = Capture();
-        // Changed outside the app: about code that may not be parsed yet
-        if (theirs != syncedFiles)
+        // Changed outside the app: about code that may not be parsed yet. Also when this sync
+        // follows a parse: the parse can have started before the files and their code came.
+        var isChangedOutside = theirs != syncedFiles;
+        if (isChangedOutside)
             canDropMissing = false;
 
         if (choice != SharingChoice.Shared)
@@ -246,8 +248,7 @@ class ModelSharing(
                 // this one did, with the model as it is then.
                 return false;
             }
-            // Edited, as the cloud sync sees it: the copy in the cloud gets what the team changed
-            var applied = files.ApplyTo(model) with { HasUserEdits = true };
+            var applied = files.ApplyTo(model);
             await reloadAsync(applied);
             if (!IsOpen(path))
                 return false;
@@ -259,7 +260,7 @@ class ModelSharing(
         (syncedFiles, syncedModelFiles) = (files, modelFiles);
         if (isParseNeeded)
             canDropMissing = false;
-        else if (parsedClean is { } isClean)
+        else if (parsedClean is { } isClean && !isChangedOutside)
             canDropMissing = isClean;
         SetState(StateOf(found, SharingStatus.Shared));
         return isParseNeeded;
