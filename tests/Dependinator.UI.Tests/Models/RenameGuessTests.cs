@@ -9,7 +9,7 @@ namespace Dependinator.UI.Tests.Models;
 
 public class RenameGuessTests
 {
-    readonly StructureService structure = new(new Mock<ILineService>().Object);
+    readonly StructureService structure = new(new LineService());
     DateTime stamp = new(2024, 1, 1);
 
     // A parse: the nodes it gives, then what a refresh does with the ones it did not give
@@ -21,15 +21,23 @@ public class RenameGuessTests
         model.UpdateStamp = stamp;
         foreach (var (name, type) in nodes)
             structure.AddOrUpdateNode(model, new ParsedNode(name, new() { Type = type, Parent = ParentOf(name) }));
+        foreach (var (source, target) in links)
+            structure.AddOrUpdateLink(model, new Dependinator.Core.Parsing.Link(source, target, new()));
+        links = [];
         beforeCarry?.Invoke();
         beforeCarry = null;
-        var carried = RenameGuess.CarryOver(model);
+        last = RenameGuess.CarryOver(model);
+        var carried = last.Nodes;
         structure.ClearNotUpdated(model);
         return carried;
     }
 
     // Run when the next parse has added its nodes: what drawing the parse while it runs does
     Action? beforeCarry;
+
+    // The links the next parse gives
+    (string Source, string Target)[] links = [];
+    RenameGuess.Carried last = RenameGuess.Carried.None;
 
     static string ParentOf(string name) => name.Contains('.') ? name[..name.LastIndexOf('.')] : "";
 
@@ -212,6 +220,116 @@ public class RenameGuessTests
         Assert.True(kernel.IsChildrenLayoutRequired);
         Assert.Equal(new Rect(40, 50, 100, 60), NodeOf(model, "App.Kernel.Parser").Boundary);
         Assert.Equal(Rect.None, NodeOf(model, "App.Kernel.Extensions").Boundary);
+    }
+
+    // In a renamed container a node is the one of its name there, also when other nodes
+    // elsewhere have that name
+    [Fact]
+    public void CarryOver_ShouldTakeEverythingInARenamedContainerByItsName()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Core"),
+            Namespace("App.Data"),
+            Type("App.Core.Parser"),
+            Type("App.Core.Extensions"),
+            Type("App.Data.Extensions")
+        );
+        NodeOf(model, "App.Core.Extensions").SetAlias("Core helpers");
+
+        var carried = ParseNames(
+            model,
+            Namespace("App"),
+            Namespace("App.Kernel"),
+            Namespace("App.Data"),
+            Type("App.Kernel.Parser"),
+            Type("App.Kernel.Extensions"),
+            Type("App.Data.Extensions")
+        );
+
+        Assert.Equal(["App.Kernel.Extensions"], carried);
+        Assert.Equal("Core helpers", NodeOf(model, "App.Kernel.Extensions").Alias);
+        Assert.Null(NodeOf(model, "App.Data.Extensions").Alias);
+    }
+
+    // Rules, allowed dependencies and accepted cycles name nodes: they follow the rename
+    [Fact]
+    public void CarryOver_ShouldRenameTheNodesInRulesAndWhatGoesWithThem()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Namespace("App.UI"), Type("App.Core.Parser"));
+        model.AddRule(new ArchitectureRule("App.Core", "App.UI", "Core knows no screens"));
+        model.AddRule(ArchitectureRule.ForLayers(["App.UI", "App.Core"]));
+        model.AddRule(new ArchitectureRule("App.UI", "App"));
+        model.AddDismissedRule(DismissedRule.Of(ArchitectureRule.ForNode(RuleKind.Independent, "App.Core")));
+        model.AddAllowedViolation(new("App.Core", "App.UI", "App.Core.Parser", "App.UI", "For now"));
+        model.AddAcceptedCycle(new("App", ["App.Core", "App.UI"], "Known"));
+
+        Parse(model, Namespace("App"), Namespace("App.Kernel"), Namespace("App.UI"), Type("App.Kernel.Parser"));
+
+        Assert.True(last.IsRules);
+        Assert.Contains(new ArchitectureRule("App.Kernel", "App.UI"), model.Rules);
+        Assert.Equal("Core knows no screens", model.Rules.Single(r => r.FromName == "App.Kernel").Reason);
+        Assert.Contains(ArchitectureRule.ForLayers(["App.UI", "App.Kernel"]), model.Rules);
+        Assert.Contains(new ArchitectureRule("App.UI", "App"), model.Rules);
+        Assert.Equal(3, model.Rules.Count);
+        Assert.Equal("App.Kernel", Assert.Single(model.DismissedRules).Rule.FromName);
+        var allowed = Assert.Single(model.AllowedViolations);
+        Assert.Equal(
+            ("App.Kernel", "App.Kernel.Parser", "For now"),
+            (allowed.FromName, allowed.SourceName, allowed.Reason)
+        );
+        Assert.Equal(["App.Kernel", "App.UI"], Assert.Single(model.AcceptedCycles).MemberNames);
+    }
+
+    // The label of a line follows its node; the bends only where the node got its place back
+    [Fact]
+    public void CarryOver_ShouldGiveTheLinesOfARenamedNodeTheirLabelsAndBends()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        links = [("App.Core.Parser", "App.Core.Model"), ("App.UI", "App.Core")];
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Core"),
+            Namespace("App.UI"),
+            Type("App.Core.Parser"),
+            Type("App.Core.Model")
+        );
+        NodeOf(model, "App.Core").IsChildrenLayoutCustomized = true;
+        NodeOf(model, "App.Core.Parser").Boundary = new Rect(40, 50, 100, 60);
+        NodeOf(model, "App.Core.Model").Boundary = new Rect(240, 50, 100, 60);
+        var inner = model.Lines[LineId.From("App.Core.Parser", "App.Core.Model")];
+        inner.SetLabel("builds");
+        inner.SetSegmentPoints([new Pos(180, 20)]);
+        inner.IsSegmentsUserSet = true;
+        var outer = model.Lines[LineId.From("App.UI", "App.Core")];
+        outer.SetLabel("shows", "The screens show the model");
+        outer.SetSegmentPoints([new Pos(5, 5)]);
+        outer.IsSegmentsUserSet = true;
+
+        links = [("App.Kernel.Parser", "App.Kernel.Model"), ("App.UI", "App.Kernel")];
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Kernel"),
+            Namespace("App.UI"),
+            Type("App.Kernel.Parser"),
+            Type("App.Kernel.Model")
+        );
+
+        var newInner = model.Lines[LineId.From("App.Kernel.Parser", "App.Kernel.Model")];
+        Assert.Equal("builds", newInner.Label);
+        Assert.True(newInner.IsSegmentsUserSet);
+        Assert.Equal([new Pos(180, 20)], newInner.SegmentPoints);
+        // App was not arranged by the user, so App.Kernel has no place of its own to bend around
+        var newOuter = model.Lines[LineId.From("App.UI", "App.Kernel")];
+        Assert.Equal(("shows", "The screens show the model"), (newOuter.Label, newOuter.LabelDescription));
+        Assert.False(newOuter.IsSegmentsUserSet);
+        Assert.Equal([newInner.Id.Value, newOuter.Id.Value], last.Lines.Order());
+        Assert.DoesNotContain(LineId.From("App.UI", "App.Core"), model.Lines.Keys);
     }
 
     // What the user set on the new node while the parse was drawn is not replaced

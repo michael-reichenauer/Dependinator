@@ -248,8 +248,14 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   children came from there. Carried over: alias, colors, icon, hidden or dimmed, a
   container's arrangement, and a node's place when the user arranged its container and that
   is the same or the old one's match (elsewhere the layout owns the places, and a
-  pass-through node has none of its own). Not carried: bends and labels of lines, rules (a rule about a renamed node
-  shows as unresolved).
+  pass-through node has none of its own). Everything else in a renamed container is the
+  node of its name in the new one, also a name that several nodes elsewhere have.
+- **What names the old node follows it** (`RenamedRefs`, Dec 16): rules, dismissed rules,
+  allowed dependencies and accepted cycles name the new node; a line's label goes to the
+  same line of the new node (parked as a pending label when that line is not drawn yet),
+  its bends only when every renamed end got its place back (bends are places). For a
+  shared diagram `RenameGuess.Carried` names the nodes, the line ids and whether rules
+  changed, and `ModelSharing` writes just those over what the files say.
 - **Which nodes go is `ClearNotUpdated`'s question, not the stamp's** (review, Dec 16): a
   container the parser never names itself (an external namespace, made by
   `GetOrCreateParent`) has an old stamp at every refresh and stays while something is in

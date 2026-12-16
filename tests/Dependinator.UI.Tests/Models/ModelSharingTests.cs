@@ -208,7 +208,7 @@ public class ModelSharingTests
         await ShareAsync();
 
         model = WithAlias(model, "App.UI", "The screens");
-        sharing.MarkCarried(["App.UI"]);
+        sharing.MarkCarried(new(["App.UI"], [], false));
         await SyncAsync(parsedClean: true);
 
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
@@ -227,13 +227,30 @@ public class ModelSharingTests
 
         model = model with { Nodes = [.. model.Nodes, Node("App.Back", "App", new Rect(540, 60, 100, 100))] };
         model = WithAlias(model, "App.UI", "The screens");
-        sharing.MarkCarried(["App.UI"]);
+        sharing.MarkCarried(new(["App.UI"], [], false));
         await SyncAsync(parsedClean: true);
 
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
         Assert.Contains("{\"node\":\"App.Back\",\"alias\":\"Kept\"}", repoFiles.Value.Layout);
         Assert.Equal("Kept", Assert.Single(reloads).Nodes.Single(n => n.Name == "App.Back").Alias);
         Assert.Equal("The screens", reloads[0].Nodes.Single(n => n.Name == "App.UI").Alias);
+    }
+
+    // Rules that name another node after a refresh are written, with the other rules
+    [Fact]
+    public async Task SyncAsync_ShouldWriteTheRulesARefreshRenamedTheNodesOf()
+    {
+        model = model with { Rules = [new RuleDto { From = "App.Core", To = "App.UI" }] };
+        await SyncAsync();
+        await ShareAsync();
+
+        model = model with { Rules = [new RuleDto { From = "App.Shared", To = "App.UI" }] };
+        sharing.MarkCarried(new([], [], true));
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("App.Shared", repoFiles!.Value.Rules);
+        Assert.DoesNotContain("App.Core", repoFiles.Value.Rules);
+        Assert.Empty(reloads);
     }
 
     // The files already say what the new node looks like (lines kept from the branch where
@@ -246,7 +263,7 @@ public class ModelSharingTests
         await ShareAsync();
 
         model = WithAlias(model, "App.UI", "A guess");
-        sharing.MarkCarried(["App.UI"]);
+        sharing.MarkCarried(new(["App.UI"], [], false));
         await SyncAsync(parsedClean: true);
 
         Assert.Contains("\"alias\":\"From the files\"", repoFiles!.Value.Layout);
@@ -264,7 +281,7 @@ public class ModelSharingTests
         await SyncAsync(parsedClean: true);
 
         model = WithAlias(model, "App.Shared", "Common");
-        sharing.MarkCarried(["App.Shared"]);
+        sharing.MarkCarried(new(["App.Shared"], [], false));
         await SyncAsync(parsedClean: true);
 
         Assert.Contains("\"alias\":\"Common\"", repoFiles!.Value.Layout);
@@ -282,7 +299,7 @@ public class ModelSharingTests
         await SyncAsync(parsedClean: true);
 
         model = WithAlias(model, "App.UI", "The screens");
-        sharing.MarkCarried(["App.UI"]);
+        sharing.MarkCarried(new(["App.UI"], [], false));
         await SyncAsync(parsedClean: false);
 
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
@@ -298,7 +315,7 @@ public class ModelSharingTests
 
         Pull(m => WithAlias(m, "App.UI", "The team's name"));
         model = WithAlias(model, "App.UI", "A guess");
-        sharing.MarkCarried(["App.UI"]);
+        sharing.MarkCarried(new(["App.UI"], [], false));
         await SyncAsync(parsedClean: true);
 
         Assert.Equal(0, writeCount);

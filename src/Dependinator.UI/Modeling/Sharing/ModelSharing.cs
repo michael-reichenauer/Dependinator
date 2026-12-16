@@ -65,10 +65,10 @@ interface IModelSharing
     void MarkEdited();
 
     // A refresh carried what the user set on nodes that are gone over to the new nodes they
-    // were moved or renamed to (RenameGuess), the ones named: those nodes are written to the
-    // files, unless the files changed too by then. A pull or a branch switch brings code and
+    // were moved or renamed to (RenameGuess), the ones named, with their lines and the rules
+    // about them: those are written to the files, unless the files changed too by then. A pull or a branch switch brings code and
     // files together, and what the files say about the new nodes is then the team's.
-    void MarkCarried(IReadOnlyCollection<string> nodeNames);
+    void MarkCarried(RenameGuess.Carried carriedOver);
 
     // Whether an edit waits to be written to the files of a shared model
     bool IsWritePending { get; }
@@ -122,7 +122,7 @@ class ModelSharing(
     ModelFiles? syncedModelFiles;
     string syncedPath = "";
     bool isEdited;
-    IReadOnlyCollection<string>? carried;
+    RenameGuess.Carried? carried;
 
     // The model is all of a parse without errors, made after the files last changed outside
     // the app: only then is code that the model does not have really gone, and what the files
@@ -143,8 +143,8 @@ class ModelSharing(
     }
 
     // Added to the ones of a carry that is not written yet (a write that failed)
-    public void MarkCarried(IReadOnlyCollection<string> nodeNames) =>
-        carried = carried is null ? nodeNames : [.. carried, .. nodeNames];
+    public void MarkCarried(RenameGuess.Carried carriedOver) =>
+        carried = carried is null ? carriedOver : carried.With(carriedOver);
 
     public void MarkEdited()
     {
@@ -232,7 +232,7 @@ class ModelSharing(
 
         // What a refresh carried over to moved or renamed nodes is written. Not when the files
         // changed as well: they came with the code, and say what the new nodes are to look like.
-        var carriedNodes = isChangedOutside ? null : carried;
+        var carriedOver = isChangedOutside ? null : carried;
         carried = null;
 
         if (choice != SharingChoice.Shared)
@@ -262,20 +262,35 @@ class ModelSharing(
                 return e;
             }
         }
-        else if (carriedNodes is not null && syncedFiles is not null)
+        else if (carriedOver is not null && syncedFiles is not null)
         {
-            // Only the carried nodes are written as the model has them, and only the ones the
-            // files say nothing about. Every other node is as the files say: a node that came
+            // Only the carried nodes and lines are written as the model has them, and only the
+            // ones the files say nothing about; the rules as the model has them when one of
+            // them names another node now (they were as the files say before the refresh). Every other node is as the files say: a node that came
             // back in the same parse (a compile error fixed, a branch switched back to) has
             // its lines waiting there, and the model takes them below. No line about missing
             // code is dropped: this is a guess, not the user's edit.
             var said = LayoutFile.NodesIn(theirs.Layout);
-            var names = carriedNodes.Where(n => !said.Contains(n)).ToHashSet(StringComparer.Ordinal);
+            var names = carriedOver.Nodes.Where(n => !said.Contains(n)).ToHashSet(StringComparer.Ordinal);
             var own = model.Nodes.Where(n => names.Contains(n.Name)).ToDictionary(n => n.Name);
             var applied = theirs.ApplyTo(model);
             applied = applied with { Nodes = [.. applied.Nodes.Select(n => own.GetValueOrDefault(n.Name, n))] };
+            applied = WithLinesOf(model, applied, carriedOver.Lines);
+            if (carriedOver.IsRules)
+            {
+                applied = applied with
+                {
+                    Rules = model.Rules,
+                    KindRules = model.KindRules,
+                    DismissedRules = model.DismissedRules,
+                    KindDismissedRules = model.KindDismissedRules,
+                    AllowedViolations = model.AllowedViolations,
+                    KindAllowedViolations = model.KindAllowedViolations,
+                    AcceptedCycles = model.AcceptedCycles,
+                };
+            }
             files = ModelFiles.Of(applied, syncedFiles, keepMissing: true);
-            carried = carriedNodes; // Stays for the next sync when the write fails or throws
+            carried = carriedOver; // Stays for the next sync when the write fails or throws
             if (files != theirs && await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
                 return e;
             carried = null;
@@ -482,6 +497,19 @@ class ModelSharing(
         if (isSyncOfEdits)
             isEdited = false;
         return (model.SerializeToDto(), wasEdited);
+    }
+
+    // The model as the files say (applied), with the named lines as the open model has them
+    // where the files say nothing of their own about them.
+    static ModelDto WithLinesOf(ModelDto model, ModelDto applied, IReadOnlyList<string> lineIds)
+    {
+        if (lineIds.Count == 0)
+            return applied;
+        var ids = lineIds.ToHashSet(StringComparer.Ordinal);
+        var own = model.Lines.Where(l => ids.Contains(l.LineId)).ToDictionary(l => l.LineId);
+        foreach (var line in applied.Lines.Where(l => l.Label is not null || l.IsSegmentsUserSet == true))
+            own.Remove(line.LineId);
+        return applied with { Lines = [.. applied.Lines.Where(l => !own.ContainsKey(l.LineId)), .. own.Values] };
     }
 
     // Whether two forms of the model are parsed from the same: the files also carry which
