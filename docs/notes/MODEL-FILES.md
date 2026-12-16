@@ -249,12 +249,27 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   container's arrangement, and a node's place when its container is the same or the old
   one's match. Not carried: bends and labels of lines, rules (a rule about a renamed node
   shows as unresolved).
+- **Which nodes go is `ClearNotUpdated`'s question, not the stamp's** (review, Dec 16): a
+  container the parser never names itself (an external namespace, made by
+  `GetOrCreateParent`) has an old stamp at every refresh and stays while something is in
+  it. `RenameGuess.Gone` asks as the removal does (old stamp, no link of this parse, all
+  children gone); taken by the stamp alone, a hidden `Microsoft.Extensions.Logging` hid a
+  new `Serilog.Extensions.Logging`.
+- **Only within one source** (the node at the top): two sources of a workspace model often
+  have files of the same name, and one can be taken out as another is put in. Still a
+  guess by name: on a branch switch of a model that is not shared, unrelated code with the
+  one same name can get a node's look. A project moved to another solution is not followed.
+- After a carry the lines' visibility is set again and the visibility version bumped (the
+  parse did both before the carry). The children of a carried arrangement that got no
+  place back lose the place the layout gave them while the parse was drawn, so the
+  container places them anew instead of leaving them under another child.
 - **For a shared diagram the carried part is written like an edit** (`ModelSharing.MarkCarried`):
   without that the next sync took the files, which say nothing of the new names, and the
   carried part was gone again. Not when the files changed since the last sync: a pull or a
   branch switch brings moved code and its files together, and what the files say about the
   new nodes is the team's. So the first teammate who opens Dependinator after a rename gets
-  a changed layout file to commit.
+  a changed layout file to commit. A carry after a parse with errors is written with the
+  lines of missing code kept (`canDropMissing` is of the parse before).
 - A guess made in the text of the files was considered and dropped: applied to the text at
   every sync it has to give the same answer whatever the state of the parse, or the model
   and the files take turns replacing each other.
@@ -262,7 +277,9 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   (`LayoutFile.MissingIn`, the nodes the layout file names and the model does not have) with
   "Remove These Lines" (`LayoutFile.WithoutMissing`, `ModelSharing.RemoveMissingCodeAsync`:
   a change of the file's text alone, the next sync finds model and file in line). The
-  dialog says when the last parse had errors. The rules file is not touched: rules about
+  dialog says when the last parse had errors, reads the list again when the model or the
+  files change, and the button removes the lines of the listed nodes only (the names are
+  passed along): what went missing since, by a parse with errors or a branch switch, stays. The rules file is not touched: rules about
   missing nodes are shown and removed in the Rules panel.
 - Not tried in VS Code from a cloud session.
 

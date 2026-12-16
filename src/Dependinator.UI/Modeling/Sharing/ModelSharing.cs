@@ -96,7 +96,7 @@ interface IModelSharing
     Task<IReadOnlyList<string>> GetMissingCodeAsync(string path);
 
     // Removes from the shared layout file what it says about such nodes.
-    Task<Result> RemoveMissingCodeAsync(string path);
+    Task<Result> RemoveMissingCodeAsync(string path, IReadOnlyCollection<string> names);
 
     // The branch and commit of the repo the model is in; RepoHead.None for a model outside a
     // repo. An error when it could not be read: that is not "in no repo".
@@ -223,7 +223,9 @@ class ModelSharing(
         // Changed outside the app: about code that may not be parsed yet. Also when this sync
         // follows a parse: the parse can have started before the files and their code came.
         var isChangedOutside = theirs != syncedFiles;
-        if (isChangedOutside)
+        // After a parse with errors too: this very sync can write (what the refresh carried
+        // over), and code that did not compile is missing from the model
+        if (isChangedOutside || parsedClean == false)
             canDropMissing = false;
 
         // What a refresh carried over to moved or renamed nodes is written like an edit. Not
@@ -364,7 +366,7 @@ class ModelSharing(
         }
     }
 
-    public async Task<Result> RemoveMissingCodeAsync(string path)
+    public async Task<Result> RemoveMissingCodeAsync(string path, IReadOnlyCollection<string> names)
     {
         await gate.WaitAsync();
         try
@@ -379,7 +381,7 @@ class ModelSharing(
 
             // Only the file changes: the model says nothing about nodes it does not have, so
             // the next sync finds the two in line as before
-            var layout = LayoutFile.WithoutMissing(found.Layout, Capture(isSyncOfEdits: false).Model);
+            var layout = LayoutFile.WithoutMissing(found.Layout, Capture(isSyncOfEdits: false).Model, names);
             return await modelFilesService.WriteAsync(path, found.Rules ?? "", layout);
         }
         catch (Exception e)

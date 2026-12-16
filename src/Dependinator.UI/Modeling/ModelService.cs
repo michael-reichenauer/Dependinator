@@ -134,7 +134,7 @@ interface IModelService
     Task<MissingCode> GetSharedMissingCodeAsync();
 
     // Removes that from the file.
-    Task<Result> RemoveSharedMissingCodeAsync();
+    Task<Result> RemoveSharedMissingCodeAsync(IReadOnlyCollection<string> names);
 }
 
 // The nodes a shared layout file has lines about and the model does not have. IsParsedClean:
@@ -608,7 +608,12 @@ class ModelService : IModelService, IDisposable
             // diagram that is a change of its files, written like an edit unless the files
             // changed with the code (ModelSharing.MarkCarried).
             if (RenameGuess.CarryOver(model) > 0)
+            {
                 sharing.MarkCarried();
+                // A carried hidden or dimmed state: the parse set the lines' visibility before
+                LineVisibility.Update(model);
+                model.BumpVisibilityVersion();
+            }
             modelStructureService.ClearNotUpdated(model);
             PassThroughService.UpdatePassThroughFlags(model);
         }
@@ -1322,13 +1327,13 @@ class ModelService : IModelService, IDisposable
     public async Task<MissingCode> GetSharedMissingCodeAsync() =>
         new(await sharing.GetMissingCodeAsync(modelMgr.ModelPath), isParsedClean);
 
-    public async Task<Result> RemoveSharedMissingCodeAsync()
+    public async Task<Result> RemoveSharedMissingCodeAsync(IReadOnlyCollection<string> names)
     {
         var path = modelMgr.ModelPath;
         Result result = new Error("Another model was opened.");
         await InRefreshGateAsync(path, async () =>
         {
-            result = await sharing.RemoveMissingCodeAsync(path);
+            result = await sharing.RemoveMissingCodeAsync(path, names);
             await SyncSharedFilesInGateAsync(path);
         });
         return result;

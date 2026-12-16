@@ -7,8 +7,8 @@ namespace Dependinator.UI.Modeling;
 // from a parse as a new node, and the old one goes with what the user set on it. This guesses
 // which new node is the old one, at the one moment both are known: a refresh has added the
 // new nodes and is about to remove the ones it did not get (StructureService.ClearNotUpdated).
-// A new node is taken as an old one when it has the same short name and type, and no other
-// node of either group has: "App.Core.Parser" moved to "App.Parsing.Parser". A container whose
+// A new node is taken as an old one when it has the same short name and type in the same source
+// (the node at the top), and no other node of either group has: "App.Core.Parser" moved to "App.Parsing.Parser". A container whose
 // own name changed is taken as the old one when all of its children that were matched came
 // from that one ("App.Core" renamed to "App.Kernel").
 // What is carried over: the alias, the colors, the icon, hidden or dimmed, and a container's
@@ -20,45 +20,63 @@ static class RenameGuess
     public static int CarryOver(IModel model)
     {
         var stamp = model.UpdateStamp;
-        var stale = model.Nodes.Values.Where(n => !n.IsManual && !n.IsRoot && n.UpdateStamp != stamp).ToList();
-        if (stale.Count == 0)
+        var gone = Gone(model);
+        if (gone.Count == 0)
             return 0;
         var added = model.Nodes.Values.Where(n => !n.IsManual && !n.IsRoot && n.AddedStamp == stamp).ToList();
         if (added.Count == 0)
             return 0;
 
-        // Same short name and type, one of each
+        // Same short name and type in the same source, one of each
         Dictionary<Node, Node> matches = [];
         var addedByKey = added.ToLookup(Key);
-        foreach (var group in stale.GroupBy(Key))
+        foreach (var group in gone.GroupBy(Key))
         {
-            if (group.Count() == 1 && addedByKey[group.Key].ToList() is [var newNode])
-                matches[group.Single()] = newNode;
+            if (group.ToList() is [var oldNode] && addedByKey[group.Key].ToList() is [var newNode])
+                matches[oldNode] = newNode;
         }
+
+        // The containers the matched children of a new container came from
+        Dictionary<Node, HashSet<Node>> origins = [];
+        void AddOrigin(Node oldNode, Node newNode)
+        {
+            if (!origins.TryGetValue(newNode.Parent, out var parents))
+                origins[newNode.Parent] = parents = [];
+            parents.Add(oldNode.Parent);
+        }
+        foreach (var (oldNode, newNode) in matches)
+            AddOrigin(oldNode, newNode);
 
         // A container with a new name: its matched children are all in one new container, and
         // that one has no matched children from elsewhere. Found level by level, since a
         // renamed namespace renames everything in it.
+        var claimed = matches.Values.ToHashSet();
+        var containers = gone.Where(n => !matches.ContainsKey(n) && n.Children.Count > 0).ToList();
         for (bool isFound = true; isFound; )
         {
             isFound = false;
-            var claimed = matches.Values.ToHashSet();
-            foreach (var oldParent in stale.Where(n => !matches.ContainsKey(n) && n.Children.Count > 0))
+            foreach (var oldParent in containers)
             {
-                var newParents = oldParent
-                    .Children.Select(c => matches.GetValueOrDefault(c)?.Parent)
-                    .OfType<Node>()
-                    .Distinct()
-                    .ToList();
-                if (newParents is not [var newParent] || claimed.Contains(newParent))
+                if (matches.ContainsKey(oldParent))
+                    continue;
+                Node? newParent = null;
+                bool isOne = true;
+                foreach (var child in oldParent.Children)
+                {
+                    if (!matches.TryGetValue(child, out var newChild))
+                        continue;
+                    isOne &= newParent is null || newParent == newChild.Parent;
+                    newParent = newChild.Parent;
+                }
+                if (!isOne || newParent is null || claimed.Contains(newParent))
                     continue;
                 if (newParent.AddedStamp != stamp || newParent.Type != oldParent.Type || newParent.IsRoot)
                     continue;
-                // Every matched child of the new container came from the old one
-                if (matches.Any(m => m.Value.Parent == newParent && m.Key.Parent != oldParent))
+                if (origins[newParent].Count != 1 || Source(newParent) != Source(oldParent))
                     continue;
                 matches[oldParent] = newParent;
                 claimed.Add(newParent);
+                AddOrigin(oldParent, newParent);
                 isFound = true;
             }
         }
@@ -71,10 +89,57 @@ static class RenameGuess
             if (Carry(oldNode, newNode, isSameContainer))
                 count++;
         }
+
+        // A container that got its arrangement back places only children without a place
+        // (NodeLayout), so the ones that got no place back must not keep the place the layout
+        // gave them while the parse was drawn: it can be under a child that got its place back.
+        foreach (var container in matches.Values.Where(n => n.IsChildrenLayoutCustomized))
+        {
+            foreach (var child in container.Children.Where(c => !claimed.Contains(c) && !c.IsManual))
+            {
+                child.Boundary = Rect.None;
+                container.IsChildrenLayoutRequired = true;
+            }
+        }
         return count;
     }
 
-    static (string, Dependinator.Core.Parsing.NodeType) Key(Node node) => (node.ShortName, node.Type);
+    // The nodes the refresh is about to remove, as StructureService.ClearNotUpdated decides:
+    // not got from this parse, at no end of a link that was, and with nothing left in it. A
+    // container the parser never names itself (an external namespace) is old by its stamp at
+    // every refresh, and stays for as long as something is in it.
+    static List<Node> Gone(IModel model)
+    {
+        var stamp = model.UpdateStamp;
+        Dictionary<Node, bool> isGone = [];
+        bool IsGone(Node node)
+        {
+            if (isGone.TryGetValue(node, out var known))
+                return known;
+            bool isLinked =
+                node.SourceLinks.Any(l => !l.IsManual && l.UpdateStamp == stamp)
+                || node.TargetLinks.Any(l => !l.IsManual && l.UpdateStamp == stamp);
+            // Every child is asked (no short cut), so each node is decided once
+            bool result = !node.IsManual && !node.IsRoot && node.UpdateStamp != stamp && !isLinked;
+            foreach (var child in node.Children)
+                result &= IsGone(child);
+            return isGone[node] = result;
+        }
+        return model.Nodes.Values.Where(IsGone).ToList();
+    }
+
+    // The node at the top that a node is in: its source in a workspace model. A node is only
+    // taken as one of the same source, since two sources often have files of the same name
+    // ("index.ts"), and one can be taken out as another is put in.
+    static Node Source(Node node)
+    {
+        while (!node.IsRoot && !node.Parent.IsRoot)
+            node = node.Parent;
+        return node;
+    }
+
+    static (string, Dependinator.Core.Parsing.NodeType, Node) Key(Node node) =>
+        (node.ShortName, node.Type, Source(node));
 
     static bool Carry(Node from, Node to, bool isSameContainer)
     {

@@ -213,10 +213,19 @@ static class LayoutFile
         return [.. missing];
     }
 
-    // The text without what it says about nodes the model does not have (MissingIn).
-    public static string WithoutMissing(string? text, ModelDto model)
+    // The text without what it says about nodes the model does not have (MissingIn). With
+    // only: just the ones named there, the ones the user was shown. Nodes that went missing
+    // since (a parse with errors, another branch) keep their lines.
+    public static string WithoutMissing(string? text, ModelDto model, IReadOnlyCollection<string>? only = null)
     {
         var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        if (only is not null)
+        {
+            // Every name that is not to go counts as there
+            var toGo = only.ToHashSet(StringComparer.Ordinal);
+            foreach (var name in MissingIn(text, model).Where(name => !toGo.Contains(name)))
+                names.Add(name);
+        }
         var old = LineFile.Read(text, SubjectOf);
         Dictionary<LineSubject, JsonObject> lines = [];
         foreach (var (subject, json) in old.Lines)

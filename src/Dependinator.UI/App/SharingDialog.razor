@@ -176,7 +176,7 @@
     (isBusy, error) = (true, null);
     try
     {
-      if (await modelService.RemoveSharedMissingCodeAsync() is Error e)
+      if (missing is not null && await modelService.RemoveSharedMissingCodeAsync(missing.Names) is Error e)
         error = e.Message;
       missing = await modelService.GetSharedMissingCodeAsync();
     }
@@ -186,7 +186,23 @@
     }
   }
 
-  void OnChanged() => _ = InvokeAsync(StateHasChanged);
+  // The list follows the model and the files (a parse that ended, a pull). The button
+  // removes the lines of the listed nodes only, whatever went missing since.
+  void OnChanged() =>
+    _ = InvokeAsync(async () =>
+    {
+      StateHasChanged();
+      if (isBusy)
+        return;
+      try
+      {
+        missing = await modelService.GetSharedMissingCodeAsync();
+        StateHasChanged();
+      }
+      catch (ObjectDisposedException)
+      { // Closed while asking
+      }
+    });
 
   async Task ShareAsync()
   {

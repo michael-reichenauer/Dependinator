@@ -19,10 +19,15 @@ public class RenameGuessTests
         model.UpdateStamp = stamp;
         foreach (var (name, type) in nodes)
             structure.AddOrUpdateNode(model, new ParsedNode(name, new() { Type = type, Parent = ParentOf(name) }));
+        beforeCarry?.Invoke();
+        beforeCarry = null;
         int carried = RenameGuess.CarryOver(model);
         structure.ClearNotUpdated(model);
         return carried;
     }
+
+    // Run when the next parse has added its nodes: what drawing the parse while it runs does
+    Action? beforeCarry;
 
     static string ParentOf(string name) => name.Contains('.') ? name[..name.LastIndexOf('.')] : "";
 
@@ -88,6 +93,79 @@ public class RenameGuessTests
         Assert.Equal(new Rect(10, 20, 300, 200), kernel.Boundary);
         Assert.Equal(new Rect(40, 50, 100, 60), NodeOf(model, "App.Kernel.Parser").Boundary);
         Assert.Equal(new Rect(200, 50, 100, 60), NodeOf(model, "App.Kernel.Model").Boundary);
+    }
+
+    // A container the parser never names (an external namespace) is old by its stamp at every
+    // refresh and stays while something is in it: it is not gone, so nothing takes its look
+    [Fact]
+    public void CarryOver_ShouldNotGuess_ForAContainerThatStays()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Type("Ext.Microsoft.Logging.ILogger"));
+        NodeOf(model, "Ext.Microsoft.Logging").SetUserVisibility(NodeVisibility.Hidden);
+
+        int carried = Parse(model, Type("Ext.Microsoft.Logging.ILogger"), Type("Ext.Serilog.Logging.Sink"));
+
+        Assert.Equal(0, carried);
+        Assert.Equal(NodeVisibility.Hidden, NodeOf(model, "Ext.Microsoft.Logging").UserVisibility);
+        Assert.Equal(NodeVisibility.Visible, NodeOf(model, "Ext.Serilog.Logging").UserVisibility);
+    }
+
+    // Two sources of a workspace model often have files of the same name: one taken out as
+    // another is put in is no rename
+    [Fact]
+    public void CarryOver_ShouldNotGuess_AcrossSources()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("A"), Type("A.Index"), Type("A.Utils"));
+        NodeOf(model, "A").SetAlias("First");
+        NodeOf(model, "A.Index").SetUserVisibility(NodeVisibility.Hidden);
+
+        int carried = Parse(model, Namespace("B"), Type("B.Index"), Type("B.Utils"));
+
+        Assert.Equal(0, carried);
+        Assert.Null(NodeOf(model, "B").Alias);
+        Assert.Equal(NodeVisibility.Visible, NodeOf(model, "B.Index").UserVisibility);
+    }
+
+    // A child that got no place back must not keep the one the layout gave it while the
+    // parse was drawn: the container places it anew, beside the ones that got theirs back
+    [Fact]
+    public void CarryOver_ShouldPlaceAnew_TheChildrenOfACarriedArrangementThatGotNoPlace()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Core"),
+            Namespace("App.Data"),
+            Type("App.Core.Parser"),
+            Type("App.Core.Extensions"),
+            Type("App.Data.Extensions")
+        );
+        NodeOf(model, "App.Core").IsChildrenLayoutCustomized = true;
+        NodeOf(model, "App.Core.Parser").Boundary = new Rect(40, 50, 100, 60);
+
+        beforeCarry = () =>
+        {
+            NodeOf(model, "App.Kernel.Extensions").Boundary = new Rect(40, 50, 100, 60);
+            NodeOf(model, "App.Kernel").IsChildrenLayoutRequired = false;
+        };
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Kernel"),
+            Namespace("App.Store"),
+            Type("App.Kernel.Parser"),
+            Type("App.Kernel.Extensions"),
+            Type("App.Store.Extensions")
+        );
+
+        var kernel = NodeOf(model, "App.Kernel");
+        Assert.True(kernel.IsChildrenLayoutCustomized);
+        Assert.True(kernel.IsChildrenLayoutRequired);
+        Assert.Equal(new Rect(40, 50, 100, 60), NodeOf(model, "App.Kernel.Parser").Boundary);
+        Assert.Equal(Rect.None, NodeOf(model, "App.Kernel.Extensions").Boundary);
     }
 
     // A place is one in a container: moved to another container, the node is placed anew

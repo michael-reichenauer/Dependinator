@@ -181,7 +181,7 @@ public class ModelSharingTests
         await SyncAsync();
 
         Assert.Equal(["App.Gone"], await sharing.GetMissingCodeAsync(Path));
-        AssertOk(await sharing.RemoveMissingCodeAsync(Path));
+        AssertOk(await sharing.RemoveMissingCodeAsync(Path, ["App.Gone", "App.NotListed"]));
         await SyncAsync();
 
         Assert.Empty(await sharing.GetMissingCodeAsync(Path));
@@ -197,7 +197,7 @@ public class ModelSharingTests
         await SyncAsync();
 
         Assert.Empty(await sharing.GetMissingCodeAsync(Path));
-        AssertError(await sharing.RemoveMissingCodeAsync(Path));
+        AssertError(await sharing.RemoveMissingCodeAsync(Path, []));
     }
 
     // A refresh gave a moved node what the user had set on the old one (RenameGuess): the
@@ -214,6 +214,24 @@ public class ModelSharingTests
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
         Assert.Equal(1, writeCount);
         Assert.Empty(reloads);
+    }
+
+    // The parse that carried had errors: code that did not compile is missing from the
+    // model, and its lines stay although the parse before was clean
+    [Fact]
+    public async Task SyncAsync_ShouldKeepTheLinesOfMissingCode_WhenWritingWhatAnUncleanRefreshCarriedOver()
+    {
+        await ShareAsync();
+        repoFiles = (repoFiles!.Value.Rules, repoFiles.Value.Layout + "{\"node\":\"App.Gone\",\"alias\":\"Old\"}\n");
+        await SyncAsync(parsedClean: true);
+        await SyncAsync(parsedClean: true);
+
+        model = WithAlias(model, "App.UI", "The screens");
+        sharing.MarkCarried();
+        await SyncAsync(parsedClean: false);
+
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Contains("App.Gone", repoFiles.Value.Layout);
     }
 
     // A pull or a branch switch brings the moved code and the files together: what the

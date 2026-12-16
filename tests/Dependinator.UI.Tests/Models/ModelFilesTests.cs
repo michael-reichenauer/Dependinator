@@ -609,6 +609,13 @@ public class ModelFilesTests
         Assert.Contains("\"newer\":\"a newer version's\"", cleaned);
         Assert.Contains("""{"newerKind":"kept as it is"}""", cleaned);
         Assert.Equal(cleaned, LayoutFile.WithoutMissing(cleaned, model));
+
+        // Only the named ones: what went missing after the user saw the list stays
+        var some = LayoutFile.WithoutMissing(text, model, ["App.Gone", "Other"]);
+        Assert.Equal(["Gone", "Gone.A", "Gone.Note"], LayoutFile.MissingIn(some, model));
+        Assert.DoesNotContain("App.Gone", some);
+        Assert.Contains("\"App.Core\":[1,1,1,1]", some);
+        Assert.Contains("""{"node":"Gone","alias":"Old"}""", some);
     }
 
     [Fact]
