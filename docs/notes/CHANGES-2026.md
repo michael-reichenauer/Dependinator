@@ -769,6 +769,10 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   user's edits since the last sync (`Model.HasUserEdits`): without edits a newer cloud copy is
   pulled, and what a parse made is pushed only when the structure is new
   (`GetStructureHash`). Rules in `.claude/rules/ui.md`.
+- **The user's part of a model as two texts (Dec 16).** The first step towards sharing a diagram
+  through the repo (`docs/notes/MODEL-FILES.md`): `ModelFiles` writes what people decided as a
+  rules text and a layout text, one sorted JSON line per subject so that a git merge cannot
+  break them, and applies them to a model made from the code alone. Not used by the app yet.
 - **Model handling.**
   - Saves are debounced and model locking lives in `ModelMgr` (Mar).
   - New empty model, delete model and reload (Jul).

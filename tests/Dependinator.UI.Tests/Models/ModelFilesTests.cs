@@ -1,0 +1,552 @@
+using System.Text.Json;
+using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Models;
+using Dependinator.UI.Modeling.Sharing;
+using Dependinator.UI.Shared;
+using Dependinator.UI.Shared.Types;
+
+namespace Dependinator.UI.Tests.Models;
+
+// The user's part of a model as the texts of its two files (rules, layout): what is written,
+// that a model made from the code alone gets it back, and what a merge can do to the texts.
+public class ModelFilesTests
+{
+    const string RulesHeader = """{"dependinator":"rules","version":1}""";
+    const string LayoutHeader = """{"dependinator":"layout","version":1}""";
+
+    [Fact]
+    public void Of_ShouldWriteOnlyHeaders_WhenTheUserSetNothing()
+    {
+        var files = ModelFiles.Of(Parsed());
+
+        Assert.Equal(RulesHeader + "\n", files.Rules);
+        Assert.Equal(LayoutHeader + "\n", files.Layout);
+    }
+
+    [Fact]
+    public void Of_ShouldWriteOneSortedLinePerSubject()
+    {
+        var files = ModelFiles.Of(Edited());
+
+        Assert.Equal(
+            """
+            {"dependinator":"layout","version":1}
+            {"option":"includeTestProjects"}
+            {"source":"src/App.slnx","included":true,"shownIn":"Web"}
+            {"in":"App","zoom":0.25,"offset":[10.5,-20],"nodes":{"App.Core":[120,40,200,100],"App.Note":[0,300,60,60],"App.UI":[400,40,200,100]}}
+            {"node":"App.Core","alias":"The core","color":"teal","icon":"Azure/Storage","iconColor":"red"}
+            {"node":"App.Note","drawn":"note","parent":"App","type":"None","text":"Start <here>","baseColor":"yellow"}
+            {"node":"App.UI","visibility":"Hidden"}
+            {"line":["App.UI","App.Core"],"bends":[[310,90],[310,140]],"label":"reads","about":"the model","at":0.3}
+            {"link":["App.Note","App.Core"],"type":"None"}
+
+            """,
+            files.Layout,
+            ignoreLineEndingDifferences: true
+        );
+        Assert.Equal(
+            """
+            {"dependinator":"rules","version":1}
+            {"rule":"layers","nodes":["App.UI","App.Core","App.Shared"]}
+            {"rule":"must_not_use","nodes":["App.Core","App.UI"],"why":"Core ships without the UI"}
+            {"rule":"no_cycles","nodes":["App.Core"]}
+            {"allow":"layers","nodes":["App.UI","App.Core","App.Shared"],"source":"App.Core.B","target":"App.UI.C","why":"Later"}
+            {"allow":"must_not_use","nodes":["App.Core","App.UI"],"source":"App.Core.A","target":"App.UI.Log","why":"Move Log","fix":true}
+            {"cycle":"App","members":["App.Core","App.UI"],"why":"By design"}
+            {"dismissed":"only_may_use","nodes":["App.UI","App.Core"],"why":"No"}
+
+            """,
+            files.Rules,
+            ignoreLineEndingDifferences: true
+        );
+    }
+
+    [Fact]
+    public void Of_ShouldGiveTheSameText_WhateverTheOrderInTheModel()
+    {
+        var model = Edited();
+        var reversed = model with
+        {
+            Nodes = [.. model.Nodes.Reverse()],
+            Lines = [.. model.Lines.Reverse()],
+            Rules = [.. model.Rules.Reverse()],
+            KindRules = [.. model.KindRules.Reverse()],
+            AllowedViolations = [.. model.AllowedViolations.Reverse()],
+        };
+
+        Assert.Equal(ModelFiles.Of(model), ModelFiles.Of(reversed));
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldGiveAModelOfTheCodeAloneWhatTheUserSet()
+    {
+        var edited = Edited();
+
+        var applied = ModelFiles.Of(edited).ApplyTo(Parsed() with { WorkspaceSources = [FoundSource()] });
+
+        Assert.Equal(Json(edited), Json(applied));
+        Assert.Equal(ModelFiles.Of(edited), ModelFiles.Of(applied));
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldTakeAwayWhatTheTextsDoNotHave()
+    {
+        var applied = new ModelFiles("", "").ApplyTo(Edited());
+
+        var app = applied.Nodes.Single(n => n.Name == "App");
+        var core = applied.Nodes.Single(n => n.Name == "App.Core");
+        var ui = applied.Nodes.Single(n => n.Name == "App.UI");
+        Assert.False(app.IsChildrenLayoutCustomized);
+        Assert.True(app.IsChildrenLayoutRequired);
+        Assert.Null(core.Alias);
+        Assert.Null(core.CustomColor);
+        Assert.Null(ui.Visibility);
+        Assert.False(ui.IsUserSetHidden);
+        Assert.Null(applied.Nodes.Single(n => n.Name == "App.UI.View").ParentVisibility);
+        Assert.DoesNotContain(applied.Nodes, n => n.IsManual);
+        Assert.DoesNotContain(applied.Links, l => l.IsManual);
+        Assert.Empty(applied.Lines);
+        Assert.Empty(applied.Rules);
+        Assert.Empty(applied.KindRules);
+        Assert.Empty(applied.AllowedViolations);
+        Assert.Empty(applied.AcceptedCycles);
+        Assert.False(applied.IncludeTestProjects);
+        // The parsed part is the model's
+        Assert.Contains(applied.Links, l => l is { SourceName: "App.UI", TargetName: "App.Core" });
+        Assert.Equal("A parsed comment", core.Properties.Description);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldKeepWhatTheLayoutAndTheParseMadeOfALine()
+    {
+        var id = LineId.From("App.UI", "App.Core").Value;
+        var model = Parsed() with
+        {
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = id,
+                    SegmentPoints = [new Pos(1, 2)],
+                    IsSegmentsUserSet = false,
+                    Description = "Parsed",
+                },
+            ],
+        };
+
+        var noText = new ModelFiles("", "").ApplyTo(model);
+        var labelled = new ModelFiles("", """{"line":["App.UI","App.Core"],"label":"reads"}""").ApplyTo(model);
+
+        Assert.Equal(Json(model), Json(noText));
+        var line = Assert.Single(labelled.Lines);
+        Assert.Equal([new Pos(1, 2)], line.SegmentPoints);
+        Assert.False(line.IsSegmentsUserSet);
+        Assert.Equal("Parsed", line.Description);
+        Assert.Equal("reads", line.Label);
+        Assert.Equal("App.UI", line.Source);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldPlaceAnewAChildTheTextDoesNotPlace_WhenTheModelHadItsOwnLayout()
+    {
+        var layout = """{"in":"App","nodes":{"App.Core":[120,40,200,100]}}""";
+
+        var applied = new ModelFiles("", layout).ApplyTo(Parsed());
+
+        var app = applied.Nodes.Single(n => n.Name == "App");
+        Assert.True(app.IsChildrenLayoutCustomized);
+        Assert.True(app.IsChildrenLayoutRequired);
+        Assert.Equal(new Rect(120, 40, 200, 100), applied.Nodes.Single(n => n.Name == "App.Core").Boundary);
+        Assert.Null(applied.Nodes.Single(n => n.Name == "App.UI").Boundary);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldKeepThePlaceOfAChildTheTextDoesNotPlace_WhenTheModelHadTheContainerArranged()
+    {
+        var model = Parsed();
+        model = model with
+        {
+            Nodes = [.. model.Nodes.Select(n => n.Name == "App" ? n with { IsChildrenLayoutCustomized = true } : n)],
+        };
+        var ui = model.Nodes.Single(n => n.Name == "App.UI").Boundary;
+
+        var applied = new ModelFiles("", """{"in":"App","nodes":{"App.Core":[120,40,200,100]}}""").ApplyTo(model);
+
+        Assert.False(applied.Nodes.Single(n => n.Name == "App").IsChildrenLayoutRequired);
+        Assert.Equal(ui, applied.Nodes.Single(n => n.Name == "App.UI").Boundary);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldPassWhatAHiddenNodeIsToAllThatIsInIt()
+    {
+        var layout = """
+            {"node":"App","visibility":"Dimmed"}
+            {"node":"App.UI","visibility":"Hidden"}
+            """;
+
+        var applied = new ModelFiles("", layout).ApplyTo(Parsed());
+
+        // The outermost one decides (Node.Visibility)
+        Assert.Null(applied.Nodes.Single(n => n.Name == "App").ParentVisibility);
+        Assert.Equal("Dimmed", applied.Nodes.Single(n => n.Name == "App.UI").ParentVisibility);
+        Assert.Equal("Hidden", applied.Nodes.Single(n => n.Name == "App.UI").Visibility);
+        Assert.Equal("Dimmed", applied.Nodes.Single(n => n.Name == "App.UI.View").ParentVisibility);
+        Assert.True(applied.Nodes.Single(n => n.Name == "App.UI.View").IsParentSetHidden);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldLeaveOutWhatIsAboutCodeTheModelDoesNotHave()
+    {
+        var layout = """
+            {"in":"Gone","nodes":{"Gone.A":[0,0,100,100]}}
+            {"in":"App","nodes":{"App.Core":[120,40,200,100],"App.Gone":[0,0,100,100]}}
+            {"node":"Gone","alias":"Old"}
+            {"node":"Gone.Note","drawn":"note","parent":"Gone","type":"None"}
+            {"line":["App.UI","Gone"],"label":"old"}
+            {"link":["App.UI","Gone"],"type":"None"}
+            """;
+
+        var applied = new ModelFiles("", layout).ApplyTo(Parsed());
+
+        Assert.Equal(Parsed().Nodes.Select(n => n.Name), applied.Nodes.Select(n => n.Name));
+        Assert.Empty(applied.Lines);
+        Assert.DoesNotContain(applied.Links, l => l.IsManual);
+    }
+
+    [Fact]
+    public void ApplyTo_ShouldAddADrawnNodeInsideADrawnNode()
+    {
+        var layout = """
+            {"node":"App.Box.Note","drawn":"note","parent":"App.Box","type":"None","text":"Inner"}
+            {"node":"App.Box","drawn":"node","parent":"App","type":"None"}
+            """;
+
+        var applied = new ModelFiles("", layout).ApplyTo(Parsed());
+
+        var note = applied.Nodes.Single(n => n.Name == "App.Box.Note");
+        Assert.True(note is { IsManual: true, IsNote: true, ParentName: "App.Box" });
+        Assert.Equal("Inner", note.Properties.Description);
+        Assert.True(applied.Nodes.Single(n => n.Name == "App.Box") is { IsManual: true, IsNote: false });
+    }
+
+    [Fact]
+    public void Read_ShouldTakeBothSidesOfAMerge_AndTheLastLineForASubject()
+    {
+        // What `merge=union` leaves of two branches, and a merge without it (conflict markers)
+        var layout = """
+            {"dependinator":"layout","version":1}
+            <<<<<<< HEAD
+            {"node":"App.Core","alias":"Ours"}
+            {"node":"App.UI","alias":"Only ours"}
+            =======
+            {"dependinator":"layout","version":1}
+            {"node":"App.Core","alias":"Theirs"}
+            {"node":"App","alias":"Only theirs"}
+            >>>>>>> branch
+            {"node":"App.UI.View","alias":"Half a li
+            not json at all
+            {"line":["one end"],"label":"x"}
+            {"node":7}
+            """;
+
+        var applied = new ModelFiles("", layout).ApplyTo(Parsed());
+
+        Assert.Equal("Theirs", applied.Nodes.Single(n => n.Name == "App.Core").Alias);
+        Assert.Equal("Only ours", applied.Nodes.Single(n => n.Name == "App.UI").Alias);
+        Assert.Equal("Only theirs", applied.Nodes.Single(n => n.Name == "App").Alias);
+        Assert.Null(applied.Nodes.Single(n => n.Name == "App.UI.View").Alias);
+        // Written again it is sorted, with one line per subject
+        Assert.Equal(
+            """
+            {"dependinator":"layout","version":1}
+            {"node":"App","alias":"Only theirs"}
+            {"node":"App.Core","alias":"Theirs"}
+            {"node":"App.UI","alias":"Only ours"}
+
+            """,
+            ModelFiles.Of(applied).Layout,
+            ignoreLineEndingDifferences: true
+        );
+    }
+
+    [Fact]
+    public void Read_ShouldTakeTheLastRuleLineOfAMerge()
+    {
+        var rules = """
+            {"rule":"must_not_use","nodes":["App.Core","App.UI"],"why":"Ours"}
+            {"rule":"must_not_use","nodes":["App.Core","App.UI"],"why":"Theirs"}
+            {"cycle":"App","members":["App.UI","App.Core"],"why":"Ours"}
+            {"cycle":"App","members":["App.Core","App.UI"],"why":"Theirs","fix":true}
+            """;
+
+        var applied = new ModelFiles(rules, "").ApplyTo(Parsed());
+
+        Assert.Equal("Theirs", Assert.Single(applied.Rules).Reason);
+        Assert.True(Assert.Single(applied.AcceptedCycles) is { Reason: "Theirs", IsToFix: true });
+    }
+
+    [Fact]
+    public void Of_ShouldKeepTheLinesOfAKindItDoesNotKnow()
+    {
+        var previous = new ModelFiles(
+            """
+            {"rule":"name_pattern","nodes":["*.Tests"],"why":"A newer version's rule"}
+            {"budget":"App.Core","max":10}
+            """,
+            """
+            {"pin":"App.Core","at":[1,2]}
+            """
+        );
+
+        var files = ModelFiles.Of(Edited(), previous);
+        var again = ModelFiles.Of(files.ApplyTo(Parsed()), files);
+
+        Assert.Contains("""{"rule":"name_pattern","nodes":["*.Tests"],"why":"A newer version's rule"}""", files.Rules);
+        Assert.Contains("""{"budget":"App.Core","max":10}""", files.Rules);
+        Assert.Contains("""{"pin":"App.Core","at":[1,2]}""", files.Layout);
+        Assert.Equal(files, again);
+    }
+
+    [Fact]
+    public void Of_ShouldKeepWhatIsAboutMissingCode_UntilToldToDropIt()
+    {
+        var previous = new ModelFiles(
+            "",
+            """
+            {"in":"App","nodes":{"App.Core":[1,1,1,1],"App.Gone":[500,40,200,100]}}
+            {"in":"Gone","nodes":{"Gone.A":[0,0,100,100]}}
+            {"node":"App.UI","alias":"Removed by the user"}
+            {"node":"Gone","alias":"Old"}
+            {"node":"Gone.Note","drawn":"note","parent":"Gone","type":"None"}
+            {"node":"App.OldNote","drawn":"note","parent":"App","type":"None"}
+            {"line":["App.UI","Gone"],"label":"old"}
+            {"line":["App.Core","App.UI"],"label":"Removed by the user"}
+            {"link":["App.UI","Gone"],"type":"None"}
+            """
+        );
+
+        var kept = ModelFiles.Of(Edited(), previous).Layout;
+        var dropped = ModelFiles.Of(Edited(), previous, keepMissing: false).Layout;
+
+        Assert.Contains("\"App.Gone\":[500,40,200,100]", kept);
+        Assert.Contains("\"App.Core\":[120,40,200,100]", kept); // The model's place, not the old text's
+        Assert.Contains("""{"in":"Gone","nodes":{"Gone.A":[0,0,100,100]}}""", kept);
+        Assert.Contains("""{"node":"Gone","alias":"Old"}""", kept);
+        Assert.Contains("""{"node":"Gone.Note","drawn":"note","parent":"Gone","type":"None"}""", kept);
+        Assert.Contains("""{"line":["App.UI","Gone"],"label":"old"}""", kept);
+        Assert.Contains("""{"link":["App.UI","Gone"],"type":"None"}""", kept);
+        // The code is there, so the model says what the user wants
+        Assert.DoesNotContain("Removed by the user", kept);
+        Assert.DoesNotContain("App.OldNote", kept);
+
+        Assert.Equal(ModelFiles.Of(Edited()).Layout, dropped);
+    }
+
+    [Fact]
+    public void Of_ShouldNameARoutedLineByItsEnds_WhenTheModelMadeTheDto()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        var source = new Node("Source", model.Root);
+        var target = new Node("Target", model.Root);
+        model.Root.AddChild(source);
+        model.Root.AddChild(target);
+        model.TryAddNode(source);
+        model.TryAddNode(target);
+        var line = new Line(source, target, isInheritance: true);
+        line.SetSegmentPoints([new Pos(10, 20)]);
+        line.IsSegmentsUserSet = true;
+        model.TryAddLine(line);
+
+        var dto = model.SerializeToDto();
+
+        Assert.Contains(
+            """{"line":["Source","Target"],"inherits":true,"bends":[[10,20]]}""",
+            ModelFiles.Of(dto).Layout
+        );
+        // The ends are not saved: a saved model is the text it was
+        Assert.DoesNotContain("Ends", JsonSerializer.Serialize(dto));
+        var applied = ModelFiles.Of(dto).ApplyTo(dto with { Lines = [] });
+        Assert.Equal(line.Id.Value, Assert.Single(applied.Lines).LineId);
+    }
+
+    static string Json(ModelDto model) => JsonSerializer.Serialize(model);
+
+    static NodeDto Node(string name, string parent, Rect? boundary = null, string type = "Namespace") =>
+        new()
+        {
+            Name = name,
+            ParentName = parent,
+            Type = type,
+            Boundary = boundary,
+            Color = "blue",
+        };
+
+    // A model as a parse and the layout make it of the code: nothing set by the user.
+    static ModelDto Parsed() =>
+        new()
+        {
+            Name = "/work/App.slnx",
+            LayoutVersion = 4,
+            Nodes =
+            [
+                Node("", "", type: "Root"),
+                Node("App", "", new Rect(0, 0, 1000, 800), "Solution"),
+                Node("App.Core", "App", new Rect(60, 60, 100, 100)) with
+                {
+                    Properties = new() { Description = "A parsed comment" },
+                },
+                Node("App.UI", "App", new Rect(220, 60, 100, 100)),
+                Node("App.UI.View", "App.UI", new Rect(60, 60, 100, 100), "Type"),
+                Node("App.Shared", "App", new Rect(380, 60, 100, 100)),
+            ],
+            Links = [new LinkDto("App.UI", "App.Core", "Namespace")],
+        };
+
+    // What a workspace model knows of a source without the user: found, and parsed as its root.
+    static WorkspaceSourceDto FoundSource() =>
+        new()
+        {
+            Path = "src/App.slnx",
+            RootName = "App",
+            IsInModel = true,
+        };
+
+    // The parsed model after the user worked on it.
+    static ModelDto Edited()
+    {
+        var parsed = Parsed();
+        NodeDto Edit(NodeDto node) =>
+            node.Name switch
+            {
+                "App" => node with
+                {
+                    IsChildrenLayoutCustomized = true,
+                    IsChildrenLayoutRequired = true, // App.Shared is new and has no place yet
+                    Zoom = 0.25,
+                    Offset = new Pos(10.5, -20),
+                },
+                "App.Core" => node with
+                {
+                    Boundary = new Rect(120, 40, 200, 100),
+                    Alias = "The core",
+                    CustomColor = "teal",
+                    IconName = "Azure/Storage",
+                    IconColor = "red",
+                },
+                "App.UI" => node with
+                {
+                    Boundary = new Rect(400, 40, 200, 100),
+                    Visibility = "Hidden",
+                    IsUserSetHidden = true,
+                },
+                "App.UI.View" => node with { ParentVisibility = "Hidden", IsParentSetHidden = true },
+                "App.Shared" => node with { Boundary = null },
+                _ => node,
+            };
+
+        return parsed with
+        {
+            IncludeTestProjects = true,
+            WorkspaceSources = [FoundSource() with { IsIncluded = true, ShownIn = "Web" }],
+            Nodes =
+            [
+                .. parsed.Nodes.Select(Edit),
+                new NodeDto
+                {
+                    Name = "App.Note",
+                    ParentName = "App",
+                    Type = "None",
+                    Boundary = new Rect(0, 300, 60, 60),
+                    Color = "yellow",
+                    Properties = new() { Description = "Start <here>" },
+                    IsManual = true,
+                    IsNote = true,
+                },
+            ],
+            Links = [.. parsed.Links, new LinkDto("App.Note", "App.Core", "None") { IsManual = true }],
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI", "App.Core").Value,
+                    SegmentPoints = [new Pos(310, 90), new Pos(310, 140)],
+                    IsSegmentsUserSet = true,
+                    Label = "reads",
+                    LabelDescription = "the model",
+                    LabelPosition = 0.3,
+                    Source = "App.UI",
+                    Target = "App.Core",
+                },
+            ],
+            Rules =
+            [
+                new RuleDto
+                {
+                    From = "App.Core",
+                    To = "App.UI",
+                    Reason = "Core ships without the UI",
+                },
+            ],
+            KindRules =
+            [
+                new RuleDto
+                {
+                    From = "App.UI",
+                    To = "App.Shared",
+                    Kind = (int)RuleKind.Layers,
+                    Layers = ["App.UI", "App.Core", "App.Shared"],
+                },
+                new RuleDto
+                {
+                    From = "App.Core",
+                    To = "App.Core",
+                    Kind = (int)RuleKind.NoCycles,
+                },
+            ],
+            KindDismissedRules =
+            [
+                new RuleDto
+                {
+                    From = "App.UI",
+                    To = "App.Core",
+                    Reason = "No",
+                    Kind = (int)RuleKind.OnlyMayUse,
+                },
+            ],
+            AllowedViolations =
+            [
+                new AllowedViolationDto
+                {
+                    From = "App.Core",
+                    To = "App.UI",
+                    Source = "App.Core.A",
+                    Target = "App.UI.Log",
+                    Reason = "Move Log",
+                    IsToFix = true,
+                },
+            ],
+            KindAllowedViolations =
+            [
+                new AllowedViolationDto
+                {
+                    From = "App.UI",
+                    To = "App.Shared",
+                    Source = "App.Core.B",
+                    Target = "App.UI.C",
+                    Reason = "Later",
+                    RuleKind = (int)RuleKind.Layers,
+                    Layers = ["App.UI", "App.Core", "App.Shared"],
+                },
+            ],
+            AcceptedCycles =
+            [
+                new AcceptedCycleDto
+                {
+                    Container = "App",
+                    Members = ["App.Core", "App.UI"],
+                    Reason = "By design",
+                },
+            ],
+        };
+    }
+}

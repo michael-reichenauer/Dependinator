@@ -1,0 +1,520 @@
+using System.Text.Json.Nodes;
+using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Models;
+using Dependinator.UI.Shared.Types;
+
+namespace Dependinator.UI.Modeling.Sharing;
+
+// How the user made a model look, as text (see LineFile), one subject per line:
+//
+//   {"option":"includeTestProjects"}
+//   {"source":"src/App.slnx","included":true,"shownIn":"Web"}
+//   {"in":"App.Core","zoom":0.25,"offset":[10,20],"nodes":{"App.Core.Parsing":[120,40,200,90]}}
+//   {"node":"App.Core.Utils","alias":"Utilities","color":"teal","visibility":"Hidden"}
+//   {"node":"App.Note 1","drawn":"note","parent":"App","type":"None","text":"Start here"}
+//   {"line":["App.UI","App.Core"],"bends":[[410,220]],"label":"reads the model"}
+//   {"link":["App.Web","App.Queue"],"type":"None"}
+//
+// A container whose children the user arranged is one line with the places of all of them
+// ([x, y, width, height] in the container): the arrangement is what the user made, and of two
+// branches that both changed it a merge keeps one whole, not a mix of the two. A container that
+// nobody arranged is not in the file: the layout makes it. Nodes are named as the parser names
+// them and a line by its two ends, never by an id.
+static class LayoutFile
+{
+    public const string FileKind = "layout";
+
+    const string Option = "option";
+    const string Source = "source";
+    const string In = "in";
+    const string Node = "node";
+    const string Line = "line";
+    const string Link = "link";
+
+    const int OptionOrder = 0;
+    const int SourceOrder = 1;
+    const int InOrder = 2;
+    const int NodeOrder = 3;
+    const int LineOrder = 4;
+    const int LinkOrder = 5;
+
+    const string IncludeTestProjects = "includeTestProjects";
+    const string DrawnNote = "note";
+    const string DrawnZone = "zone";
+    const string DrawnNode = "node";
+
+    // The look of the model as text. previous: the text it replaces. What that text says about
+    // nodes the model does not have is kept while keepMissing: the code may be gone only for
+    // now (a compile error, a half-done change, a parse that is still running), and removing
+    // the line would lose the user's work for good. Without it, what is left of such nodes is
+    // dropped. The lines of a kind this version does not know are always kept.
+    public static string Write(ModelDto model, string? previous = null, bool keepMissing = true)
+    {
+        var old = LineFile.Read(previous, SubjectOf);
+        var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+        var childrenOf = ChildrenOf(model.Nodes);
+
+        Dictionary<LineSubject, JsonObject> lines = [];
+        void Add(int order, string key, JsonObject json) => lines[new(order, key)] = json;
+
+        if (model.IncludeTestProjects)
+            Add(OptionOrder, IncludeTestProjects, new JsonObject { [Option] = IncludeTestProjects });
+
+        foreach (var source in model.WorkspaceSources)
+        {
+            var json = new JsonObject { [Source] = source.Path, ["included"] = source.IsIncluded };
+            if (source.ShownIn is not null)
+                json["shownIn"] = source.ShownIn;
+            Add(SourceOrder, source.Path, json);
+        }
+
+        foreach (var node in model.Nodes.Where(n => n.IsChildrenLayoutCustomized))
+        {
+            var places = new SortedDictionary<string, JsonNode>(StringComparer.Ordinal);
+            var oldPlaces = old.Lines.GetValueOrDefault(new(InOrder, node.Name))?["nodes"] as JsonObject;
+            if (keepMissing && oldPlaces is not null)
+            {
+                foreach (var (name, place) in oldPlaces.Where(p => !names.Contains(p.Key) && p.Value is not null))
+                    places[name] = place!.DeepClone();
+            }
+            foreach (var child in childrenOf[node.Name].Where(c => c.Boundary is not null))
+                places[child.Name] = ToJson(child.Boundary!);
+            if (places.Count == 0)
+                continue;
+
+            var json = new JsonObject { [In] = node.Name };
+            if (node.Zoom is double zoom)
+                json["zoom"] = Math.Round(zoom, 6);
+            if (node.Offset is { } offset)
+                json["offset"] = new JsonArray(Tenths(offset.X), Tenths(offset.Y));
+            json["nodes"] = new JsonObject(places.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)p.Value)));
+            Add(InOrder, node.Name, json);
+        }
+
+        foreach (var node in model.Nodes)
+        {
+            var json = new JsonObject { [Node] = node.Name };
+            if (node.IsManual)
+            {
+                json["drawn"] =
+                    node.IsNote ? DrawnNote
+                    : node.IsZone ? DrawnZone
+                    : DrawnNode;
+                json["parent"] = node.ParentName;
+                json["type"] = node.Type;
+                json.SetText("text", node.Properties.Description);
+                json.SetText("baseColor", node.Color);
+            }
+            json.SetText("alias", node.Alias);
+            json.SetText("color", node.CustomColor);
+            json.SetText("icon", node.IconName);
+            json.SetText("iconColor", node.IconColor);
+            json.SetText("visibility", UserVisibility(node));
+            if (json.Count > 1)
+                Add(NodeOrder, node.Name, json);
+        }
+
+        foreach (var line in model.Lines)
+        {
+            if (Ends(line) is not { } ends)
+                continue; // A line read from a saved model: only its hashed id is known
+            var json = new JsonObject { [Line] = new JsonArray(ends.Source, ends.Target) };
+            json.SetFlag("inherits", ends.IsInheritance);
+            if (IsUserRouted(line))
+                json["bends"] = new JsonArray([
+                    .. line.SegmentPoints.Select(p => (JsonNode)new JsonArray(Whole(p.X), Whole(p.Y))),
+                ]);
+            json.SetText("label", line.Label);
+            json.SetText("about", line.LabelDescription);
+            if (line.LabelPosition is double position && (line.Label ?? line.LabelDescription) is not null)
+                json["at"] = Math.Round(position, 3);
+            if (json.Count > (ends.IsInheritance ? 2 : 1))
+                Add(LineOrder, LineKey(ends.Source, ends.Target, ends.IsInheritance), json);
+        }
+
+        foreach (var link in model.Links.Where(l => l.IsManual))
+        {
+            var json = new JsonObject { [Link] = new JsonArray(link.SourceName, link.TargetName) };
+            json.SetText("type", link.TargetType);
+            json.SetFlag("inherits", link.IsInheritance);
+            json.SetFlag("config", link.IsConfiguration);
+            Add(LinkOrder, LineSubject.KeyOf([link.SourceName, link.TargetName]), json);
+        }
+
+        if (keepMissing)
+        {
+            foreach (var (subject, json) in old.Lines)
+            {
+                if (!lines.ContainsKey(subject) && IsOfMissingNode(subject, json, names))
+                    lines[subject] = json;
+            }
+        }
+
+        return LineFile.Write(FileKind, lines, old.Unknown);
+    }
+
+    // The model with the look of the text in place of its own: what the text does not say is
+    // not set, so a model made from the code alone and this text give the diagram the text was
+    // written from. A line about a node the model does not have is left out (see Write).
+    public static ModelDto Apply(ModelDto model, string? text)
+    {
+        var file = LineFile.Read(text, SubjectOf).Lines;
+        var nodes = new NodeList(model.Nodes);
+
+        ApplyDrawnNodes(nodes, file);
+        foreach (var name in nodes.Names)
+        {
+            var json = file.GetValueOrDefault(new(NodeOrder, name));
+            var visibility = ToVisibility(json?.Text("visibility"));
+            nodes[name] = nodes[name] with
+            {
+                Alias = json?.Text("alias"),
+                CustomColor = json?.Text("color"),
+                IconName = json?.Text("icon"),
+                IconColor = json?.Text("iconColor"),
+                Visibility = visibility == NodeVisibility.Visible ? null : visibility.ToString(),
+                IsUserSetHidden = visibility != NodeVisibility.Visible,
+            };
+        }
+        ApplyPlaces(nodes, file);
+        ApplyInheritedVisibility(nodes);
+
+        var sources = file.Where(l => l.Key.Order == SourceOrder).ToDictionary(l => l.Key.Key, l => l.Value);
+        return model with
+        {
+            IncludeTestProjects = file.ContainsKey(new(OptionOrder, IncludeTestProjects)),
+            WorkspaceSources =
+            [
+                .. model.WorkspaceSources.Select(s =>
+                    sources.Remove(s.Path, out var json)
+                        ? s with
+                        {
+                            IsIncluded = json.Flag("included"),
+                            ShownIn = json.Text("shownIn"),
+                        }
+                        : s
+                ),
+                .. sources
+                    .OrderBy(s => s.Key, StringComparer.Ordinal)
+                    .Select(s => new WorkspaceSourceDto
+                    {
+                        Path = s.Key,
+                        IsIncluded = s.Value.Flag("included"),
+                        ShownIn = s.Value.Text("shownIn"),
+                    }),
+            ],
+            Nodes = nodes.ToList(),
+            Links = Links(model, file, nodes),
+            Lines = Lines(model, file, nodes),
+        };
+    }
+
+    // The nodes the user drew are the text's: one the text does not have is removed, with what
+    // is in it, and one the model does not have is added once its parent is there.
+    static void ApplyDrawnNodes(NodeList nodes, Dictionary<LineSubject, JsonObject> file)
+    {
+        var drawn = file.Where(l => l.Key.Order == NodeOrder && l.Value.Text("drawn") is not null)
+            .ToDictionary(l => l.Key.Key, l => l.Value);
+
+        var removed = nodes.Names.Where(n => nodes[n].IsManual && !drawn.ContainsKey(n)).ToList();
+        removed.ForEach(nodes.Remove);
+
+        var pending = drawn.OrderBy(d => d.Key, StringComparer.Ordinal).ToList();
+        while (pending.RemoveAll(d => TrySet(d.Key, d.Value)) > 0) { }
+        if (removed.Count > 0)
+            nodes.RemoveWithoutParent();
+
+        bool TrySet(string name, JsonObject json)
+        {
+            var parentName = json.Text("parent") ?? "";
+            if (name == "" || !nodes.HasNode(parentName))
+                return false;
+            var kind = json.Text("drawn");
+            var node = nodes.Contains(name)
+                ? nodes[name]
+                : new NodeDto
+                {
+                    Name = name,
+                    ParentName = parentName,
+                    Type = "",
+                };
+            nodes[name] = node with
+            {
+                ParentName = parentName,
+                Type = json.Text("type") ?? nameof(Parsing.NodeType.None),
+                Properties = node.Properties with { Description = json.Text("text") },
+                Color = json.Text("baseColor") ?? node.Color,
+                IsManual = true,
+                IsNote = kind == DrawnNote,
+                IsZone = kind == DrawnZone,
+            };
+            return true;
+        }
+    }
+
+    // A container of the text has its children where the text says. A child the text does not
+    // place keeps its place when the model had the container arranged too (the place was made
+    // among these siblings), else it is placed anew. A container the text does not have is
+    // the layout's again.
+    static void ApplyPlaces(NodeList nodes, Dictionary<LineSubject, JsonObject> file)
+    {
+        var childrenOf = ChildrenOf(nodes.ToList());
+        foreach (var name in nodes.Names)
+        {
+            var node = nodes[name];
+            if (file.GetValueOrDefault(new(InOrder, name)) is not { } json)
+            {
+                if (node.IsChildrenLayoutCustomized)
+                    nodes[name] = node with { IsChildrenLayoutCustomized = false, IsChildrenLayoutRequired = true };
+                continue;
+            }
+
+            var places = json["nodes"] as JsonObject;
+            var isPlaceLost = false;
+            foreach (var child in childrenOf[name])
+            {
+                if (places?[child.Name].Numbers() is { Count: 4 } place)
+                {
+                    nodes[child.Name] = nodes[child.Name] with
+                    {
+                        Boundary = new Rect(place[0], place[1], place[2], place[3]),
+                    };
+                }
+                else if (!node.IsChildrenLayoutCustomized && child.Boundary is not null)
+                {
+                    nodes[child.Name] = nodes[child.Name] with { Boundary = null };
+                    isPlaceLost = true;
+                }
+            }
+
+            nodes[name] = nodes[name] with
+            {
+                IsChildrenLayoutCustomized = true,
+                IsChildrenLayoutRequired = node.IsChildrenLayoutRequired || isPlaceLost,
+                Zoom = json.Number("zoom"),
+                Offset = json["offset"].Numbers() is { Count: 2 } offset ? new Pos(offset[0], offset[1]) : null,
+            };
+        }
+    }
+
+    // What a node inherits follows from what the user set on its ancestors (Node.Visibility):
+    // the outermost dimmed or hidden one decides for all that is in it.
+    static void ApplyInheritedVisibility(NodeList nodes)
+    {
+        var childrenOf = ChildrenOf(nodes.ToList());
+        var pending = new Stack<(string Name, NodeVisibility Inherited)>();
+        foreach (var top in nodes.Names.Where(n => n == "" || !nodes.Contains(nodes[n].ParentName)))
+            pending.Push((top, NodeVisibility.Visible));
+
+        while (pending.TryPop(out var item))
+        {
+            var (name, inherited) = item;
+            var node = nodes[name];
+            nodes[name] = node with
+            {
+                ParentVisibility = inherited == NodeVisibility.Visible ? null : inherited.ToString(),
+                IsParentSetHidden = inherited != NodeVisibility.Visible,
+            };
+            var visibility = inherited != NodeVisibility.Visible ? inherited : ToVisibility(node.Visibility);
+            foreach (var child in childrenOf[name])
+                pending.Push((child.Name, visibility));
+        }
+    }
+
+    // The links the user drew are the text's, between nodes the model has.
+    static IReadOnlyList<LinkDto> Links(ModelDto model, Dictionary<LineSubject, JsonObject> file, NodeList nodes) =>
+        [
+            .. model.Links.Where(l => !l.IsManual),
+            .. file.Where(l => l.Key.Order == LinkOrder)
+                .OrderBy(l => l.Key)
+                .Select(l => (Json: l.Value, Ends: l.Value.Texts(Link)!))
+                .Where(l => nodes.Contains(l.Ends[0]) && nodes.Contains(l.Ends[1]))
+                .Select(l => new LinkDto(l.Ends[0], l.Ends[1], l.Json.Text("type") ?? "")
+                {
+                    IsManual = true,
+                    IsInheritance = l.Json.Flag("inherits"),
+                    IsConfiguration = l.Json.Flag("config"),
+                }),
+        ];
+
+    // The model's lines keep what the layout and the parse made (automatic bends, the parsed
+    // description); the user's bends and labels are the text's.
+    static IReadOnlyList<LineDto> Lines(ModelDto model, Dictionary<LineSubject, JsonObject> file, NodeList nodes)
+    {
+        List<string> ids = [];
+        Dictionary<string, LineDto> lines = [];
+        foreach (var line in model.Lines)
+        {
+            var isUserRouted = IsUserRouted(line);
+            var made = line with
+            {
+                SegmentPoints = isUserRouted ? [] : line.SegmentPoints,
+                IsSegmentsUserSet = isUserRouted ? false : line.IsSegmentsUserSet,
+                Label = null,
+                LabelDescription = null,
+                LabelPosition = null,
+                Source = null,
+                Target = null,
+            };
+            if (made.SegmentPoints.Count == 0 && made.Description is null)
+                continue;
+            ids.Add(made.LineId);
+            lines[made.LineId] = made;
+        }
+
+        foreach (var (_, json) in file.Where(l => l.Key.Order == LineOrder).OrderBy(l => l.Key))
+        {
+            var ends = json.Texts(Line)!;
+            if (!nodes.Contains(ends[0]) || !nodes.Contains(ends[1]))
+                continue;
+            var isInheritance = json.Flag("inherits");
+            var id = (isInheritance ? LineId.FromInheritance(ends[0], ends[1]) : LineId.From(ends[0], ends[1])).Value;
+            if (!lines.TryGetValue(id, out var line))
+            {
+                ids.Add(id);
+                line = new LineDto
+                {
+                    LineId = id,
+                    SegmentPoints = [],
+                    IsSegmentsUserSet = false,
+                };
+            }
+
+            var bends = json["bends"] is JsonArray array
+                ? array.Select(p => p.Numbers()).OfType<IReadOnlyList<double>>().Where(p => p.Count == 2).ToList()
+                : [];
+            var label = json.Text("label");
+            var about = json.Text("about");
+            var hasLabel = label is not null || about is not null;
+            lines[id] = line with
+            {
+                SegmentPoints = bends.Count > 0 ? [.. bends.Select(p => new Pos(p[0], p[1]))] : line.SegmentPoints,
+                IsSegmentsUserSet = bends.Count > 0 ? true : line.IsSegmentsUserSet,
+                Label = label,
+                LabelDescription = about,
+                LabelPosition = hasLabel ? json.Number("at") : null,
+                Source = hasLabel ? ends[0] : null,
+                Target = hasLabel ? ends[1] : null,
+                Ends = new(ends[0], ends[1], isInheritance),
+            };
+        }
+        return [.. ids.Select(id => lines[id])];
+    }
+
+    // What a line is about; null for a kind of line this version does not know.
+    static LineSubject? SubjectOf(JsonObject json)
+    {
+        if (json.Text(Option) is { } option)
+            return new(OptionOrder, option);
+        if (json.Text(Source) is { } source)
+            return new(SourceOrder, source);
+        if (json.Text(In) is { } container)
+            return new(InOrder, container);
+        if (json.Text(Node) is { } node)
+            return new(NodeOrder, node);
+        if (json.ContainsKey(Line))
+            return new(LineOrder, LineKey(TwoEnds(json, Line)[0], TwoEnds(json, Line)[1], json.Flag("inherits")));
+        if (json.ContainsKey(Link))
+            return new(LinkOrder, LineSubject.KeyOf(TwoEnds(json, Link)));
+        return null;
+    }
+
+    static IReadOnlyList<string> TwoEnds(JsonObject json, string property) =>
+        json.Texts(property) is { Count: 2 } ends ? ends : throw new FormatException($"'{property}' needs two ends");
+
+    static string LineKey(string source, string target, bool isInheritance) =>
+        LineSubject.KeyOf([source, target, isInheritance ? "inherits" : ""]);
+
+    // Whether a line of the old text is about a node the model does not have (now), so that
+    // the model cannot say whether the user still wants it.
+    static bool IsOfMissingNode(LineSubject subject, JsonObject json, IReadOnlySet<string> names) =>
+        subject.Order switch
+        {
+            InOrder => !names.Contains(subject.Key),
+            // A drawn node is no code: when it is gone the user removed it, unless the code
+            // it was drawn in is gone
+            NodeOrder => !names.Contains(subject.Key)
+                && (json.Text("drawn") is null || !names.Contains(json.Text("parent") ?? "")),
+            LineOrder => !TwoEnds(json, Line).All(names.Contains),
+            LinkOrder => !TwoEnds(json, Link).All(names.Contains),
+            _ => false,
+        };
+
+    static (string Source, string Target, bool IsInheritance)? Ends(LineDto line)
+    {
+        if (line.Ends is { } ends)
+            return (ends.Source, ends.Target, ends.IsInheritance);
+        if (line.Source is not { } source || line.Target is not { } target)
+            return null;
+        // A label waiting for its line has its ends; the id tells which line of the two
+        return line.LineId == LineId.From(source, target).Value ? (source, target, false)
+            : line.LineId == LineId.FromInheritance(source, target).Value ? (source, target, true)
+            : null;
+    }
+
+    static bool IsUserRouted(LineDto line) => line.SegmentPoints.Count > 0 && (line.IsSegmentsUserSet ?? true);
+
+    static string? UserVisibility(NodeDto node) =>
+        ToVisibility(node.Visibility ?? (node.IsUserSetHidden ? Models.Node.LegacyHiddenVisibility.ToString() : null))
+            is var visibility
+        && visibility != NodeVisibility.Visible
+            ? visibility.ToString()
+            : null;
+
+    static NodeVisibility ToVisibility(string? text) =>
+        text == nameof(NodeVisibility.Dimmed) ? NodeVisibility.Dimmed
+        : text == nameof(NodeVisibility.Hidden) ? NodeVisibility.Hidden
+        : NodeVisibility.Visible;
+
+    // The root is named "" and is its own parent by name: it is nobody's child.
+    static ILookup<string, NodeDto> ChildrenOf(IEnumerable<NodeDto> nodes) =>
+        nodes.Where(n => n.Name != "").ToLookup(n => n.ParentName, StringComparer.Ordinal);
+
+    // Places are whole numbers: nodes are moved and sized on a grid, and a place the layout
+    // made to a fraction must not show as a change when it is written again.
+    static JsonArray ToJson(Rect rect) => new(Whole(rect.X), Whole(rect.Y), Whole(rect.Width), Whole(rect.Height));
+
+    static JsonNode Whole(double value) => JsonValue.Create(Math.Round(value) + 0.0);
+
+    static JsonNode Tenths(double value) => JsonValue.Create(Math.Round(value, 1) + 0.0);
+
+    // The model's nodes by name, in the model's order with new ones last.
+    sealed class NodeList(IEnumerable<NodeDto> nodes)
+    {
+        readonly List<string> names = [.. nodes.Select(n => n.Name)];
+        readonly Dictionary<string, NodeDto> byName = nodes.ToDictionary(n => n.Name, StringComparer.Ordinal);
+
+        public IReadOnlyList<string> Names => [.. names];
+
+        public bool Contains(string name) => byName.ContainsKey(name);
+
+        // The root, named "", is there also when the model did not save it.
+        public bool HasNode(string name) => name == "" || byName.ContainsKey(name);
+
+        public NodeDto this[string name]
+        {
+            get => byName[name];
+            set
+            {
+                if (!byName.ContainsKey(name))
+                    names.Add(name);
+                byName[name] = value;
+            }
+        }
+
+        public void Remove(string name)
+        {
+            if (byName.Remove(name))
+                names.Remove(name);
+        }
+
+        // Removes the nodes left without their parent, with what is in them.
+        public void RemoveWithoutParent()
+        {
+            while (names.Where(n => n != "" && !HasNode(byName[n].ParentName)).ToList() is { Count: > 0 } lost)
+                lost.ForEach(Remove);
+        }
+
+        public IReadOnlyList<NodeDto> ToList() => [.. names.Select(n => byName[n])];
+    }
+}
