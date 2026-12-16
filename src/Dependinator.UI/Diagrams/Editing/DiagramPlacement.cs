@@ -59,4 +59,19 @@ static class DiagramPlacement
                 return candidate;
         }
     }
+
+    // "Name 3f9a2c": a name that no other branch of the repo makes for a node of its own (the
+    // first free name is the same one on every branch). For a drawn node whose name is not
+    // shown, in a model that is shared through its repo.
+    public static string RandomShortName(IModel model, string parentName, string baseName)
+    {
+        while (true)
+        {
+            var bytes = new byte[3];
+            Random.Shared.NextBytes(bytes);
+            var candidate = $"{baseName} {Convert.ToHexString(bytes).ToLowerInvariant()}";
+            if (!model.Nodes.ContainsKey(NodeId.FromName(ComposeFullName(parentName, candidate))))
+                return candidate;
+        }
+    }
 }

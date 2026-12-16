@@ -1,6 +1,7 @@
 using Dependinator.Core.Shared;
 using Dependinator.UI.Diagrams.Ai;
 using Dependinator.UI.Modeling;
+using Dependinator.UI.Modeling.Sharing;
 using Dependinator.UI.Shared.CloudSync;
 
 namespace Dependinator.UI.Shared;
@@ -100,6 +101,10 @@ class Config
     // Comments use it when it is the default. Only with an AI that reads the code; none: decided
     // by the address (AiChatPage.IsCodingAgent).
     public bool? AiChatChangesCode { get; set; }
+
+    // What the user chose for the models that can be shared through their repo, by model path
+    // (ModelSharing): share the diagram's files in the repo, or keep the diagram to this device.
+    public Dictionary<string, SharingChoice> SharingChoices { get; set; } = [];
 }
 
 interface IConfigService

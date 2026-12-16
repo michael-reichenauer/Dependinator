@@ -44,7 +44,8 @@ class ZoneService(
     ICommandService commandService,
     ISelectionService selectionService,
     IDialogService dialogService,
-    ISnackbar snackbar
+    ISnackbar snackbar,
+    Dependinator.UI.Modeling.Sharing.IModelSharing sharing
 ) : IZoneService
 {
     // A new zone's size in its container's child coordinates: room for a handful of nodes; the
@@ -100,12 +101,18 @@ class ZoneService(
 
         // The identity is the first free "Zone", "Zone 2", ... under the parent (decided after
         // the dialog, in case another zone was added meanwhile); the label is the alias.
+        // In a model that can be shared through its repo the identity has a random part
+        // instead: on two branches the first free name is the same one, and after a merge
+        // the two zones would be one (the files name a zone by its identity).
         string name;
         using (var model = modelMgr.UseModel())
         {
+            var isShareable = sharing.State.Status != Dependinator.UI.Modeling.Sharing.SharingStatus.Unavailable;
             name = DiagramPlacement.ComposeFullName(
                 parentName,
-                DiagramPlacement.UniqueShortName(model, parentName, DefaultLabel)
+                isShareable
+                    ? DiagramPlacement.RandomShortName(model, parentName, DefaultLabel)
+                    : DiagramPlacement.UniqueShortName(model, parentName, DefaultLabel)
             );
         }
 

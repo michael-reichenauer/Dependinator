@@ -69,7 +69,19 @@ static class LayoutFile
             Add(SourceOrder, source.Path, json);
         }
 
-        foreach (var node in model.Nodes.Where(n => n.IsChildrenLayoutCustomized))
+        // A line the user bent is bent around the nodes where they are: the container it is
+        // drawn in is written like one the user arranged, or a teammate whose layout places
+        // the nodes another way (another density, a newer layout) gets the bends beside them.
+        Dictionary<string, string> parentOf = new(StringComparer.Ordinal);
+        foreach (var node in model.Nodes)
+            parentOf[node.Name] = node.ParentName;
+        var bentIn = model
+            .Lines.Where(l => IsUserRouted(l) && l.Ends is not null)
+            .Select(l => DrawnIn(l.Ends!.Source, l.Ends.Target, parentOf))
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var node in model.Nodes.Where(n => n.IsChildrenLayoutCustomized || bentIn.Contains(n.Name)))
         {
             var places = new SortedDictionary<string, JsonNode>(StringComparer.Ordinal);
             var oldPlaces = old.Lines.GetValueOrDefault(new(InOrder, node.Name))?["nodes"] as JsonObject;
@@ -168,6 +180,10 @@ static class LayoutFile
 
         return LineFile.Write(FileKind, lines, old, KnownProperties);
     }
+
+    // See LineFile.Merge
+    public static string Merge(string? origin, string ours, string theirs) =>
+        LineFile.Merge(FileKind, origin, ours, theirs, SubjectOf);
 
     // The model with the look of the text in place of its own: what the text does not say is
     // not set, so a model made from the code alone and this text give the diagram the text was
@@ -374,18 +390,15 @@ static class LayoutFile
         IReadOnlySet<string> arrangedAnew
     )
     {
-        // A line is drawn in the container of its ends, or in the end that holds the other
+        var parentOf = nodes.Names.ToDictionary(n => n, n => nodes[n].ParentName, StringComparer.Ordinal);
+
         bool IsMoved(LineDto line)
         {
             if (arrangedAnew.Count == 0)
                 return false;
-            if (line.Ends is not { } ends || !nodes.Contains(ends.Source) || !nodes.Contains(ends.Target))
-                return true;
-            var drawnIn =
-                nodes[ends.Source].ParentName == ends.Target ? ends.Target
-                : nodes[ends.Target].ParentName == ends.Source ? ends.Source
-                : nodes[ends.Source].ParentName;
-            return arrangedAnew.Contains(drawnIn);
+            return line.Ends is not { } ends
+                || DrawnIn(ends.Source, ends.Target, parentOf) is not { } drawnIn
+                || arrangedAnew.Contains(drawnIn);
         }
 
         List<string> ids = [];
@@ -447,6 +460,15 @@ static class LayoutFile
         }
         return [.. ids.Select(id => lines[id])];
     }
+
+    // The container a line is drawn in: the one that holds both its ends, or the end that
+    // holds the other. Null when an end is not in the model.
+    static string? DrawnIn(string source, string target, IReadOnlyDictionary<string, string> parentOf) =>
+        !parentOf.TryGetValue(source, out var sourceParent) || !parentOf.TryGetValue(target, out var targetParent)
+            ? null
+        : sourceParent == target ? target
+        : targetParent == source ? source
+        : sourceParent;
 
     // What a line is about; null for a kind of line this version does not know.
     static LineSubject? SubjectOf(JsonObject json)

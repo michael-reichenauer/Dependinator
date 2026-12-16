@@ -1,0 +1,170 @@
+using Dependinator.Core.Shared;
+
+namespace Dependinator.Core.Tests.Shared;
+
+public class ModelFilesServiceTests : IDisposable
+{
+    readonly string root = Path.Combine(Path.GetTempPath(), $"dep-model-files-{Guid.NewGuid():N}");
+    readonly WorkspaceFileService workspace = new();
+    readonly ModelFilesService service;
+
+    public ModelFilesServiceTests()
+    {
+        Directory.CreateDirectory(Path.Combine(root, ".git"));
+        workspace.SetWorkspaceFolders([root]);
+        service = new ModelFilesService(workspace);
+    }
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
+    string ModelPath(params string[] parts) => Path.Combine([root, .. parts]);
+
+    [Fact]
+    public async Task ReadAsync_ShouldSayNotShared_WhenTheRepoHasNoFiles()
+    {
+        var files = AssertOk(await service.ReadAsync(ModelPath("App.sln")));
+
+        Assert.True(files.IsInRepo);
+        Assert.False(files.IsShared);
+        Assert.Equal(".dependinator/App.rules", files.RulesName);
+        Assert.Equal(".dependinator/App.layout", files.LayoutName);
+        Assert.False(Directory.Exists(Path.Combine(root, ".dependinator")));
+    }
+
+    [Fact]
+    public async Task WriteAsync_ShouldWriteBothFilesAndTheMergeAttributes()
+    {
+        AssertOk(await service.WriteAsync(ModelPath("App.sln"), "rules\n", "layout\n"));
+
+        var files = AssertOk(await service.ReadAsync(ModelPath("App.sln")));
+        Assert.True(files.IsShared);
+        Assert.Equal("rules\n", files.Rules);
+        Assert.Equal("layout\n", files.Layout);
+        var folder = Path.Combine(root, ".dependinator");
+        Assert.Contains("*.layout text eol=lf merge=union", File.ReadAllText(Path.Combine(folder, ".gitattributes")));
+        Assert.Equal(
+            [".gitattributes", "App.layout", "App.rules"],
+            Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
+        );
+    }
+
+    // A file that is as the text says is not touched: git and the file watcher see no change.
+    [Fact]
+    public async Task WriteAsync_ShouldLeaveAFileWithTheSameText()
+    {
+        AssertOk(await service.WriteAsync(ModelPath("App.sln"), "rules\n", "layout\n"));
+        var rulesPath = Path.Combine(root, ".dependinator", "App.rules");
+        var written = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(rulesPath, written);
+
+        AssertOk(await service.WriteAsync(ModelPath("App.sln"), "rules\n", "layout 2\n"));
+
+        Assert.Equal(written, File.GetLastWriteTimeUtc(rulesPath));
+        Assert.Equal("layout 2\n", AssertOk(await service.ReadAsync(ModelPath("App.sln"))).Layout);
+    }
+
+    [Fact]
+    public async Task WriteAsync_ShouldKeepTheTeamsOwnAttributes()
+    {
+        var attributesPath = Path.Combine(root, ".dependinator", ".gitattributes");
+        Directory.CreateDirectory(Path.GetDirectoryName(attributesPath)!);
+        File.WriteAllText(attributesPath, "# ours\n");
+
+        AssertOk(await service.WriteAsync(ModelPath("App.sln"), "rules\n", "layout\n"));
+
+        Assert.Equal("# ours\n", File.ReadAllText(attributesPath));
+    }
+
+    // A checkout on Windows can give the files CRLF line ends: the text is the same.
+    [Fact]
+    public async Task ReadAsync_ShouldReadLineEndsAsWritten()
+    {
+        AssertOk(await service.WriteAsync(ModelPath("App.sln"), "a\nb\n", "layout\n"));
+        File.WriteAllText(Path.Combine(root, ".dependinator", "App.rules"), "a\r\nb\r\n");
+
+        Assert.Equal("a\nb\n", AssertOk(await service.ReadAsync(ModelPath("App.sln"))).Rules);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ShouldReadOneFile_WhenTheOtherIsMissing()
+    {
+        AssertOk(await service.WriteAsync(ModelPath("App.sln"), "rules\n", "layout\n"));
+        File.Delete(Path.Combine(root, ".dependinator", "App.layout"));
+
+        var files = AssertOk(await service.ReadAsync(ModelPath("App.sln")));
+
+        Assert.True(files.IsShared);
+        Assert.Equal("rules\n", files.Rules);
+        Assert.Null(files.Layout);
+    }
+
+    // The files are at the root of the repo, named by where the model is in it.
+    [Theory]
+    [InlineData("App.sln", "App")]
+    [InlineData("App.slnx", "App")]
+    [InlineData("infra/main.bicep", "infra.main.bicep")]
+    [InlineData("App.bicep", "App.bicep")]
+    [InlineData("src/web/tsconfig.json", "src.web.tsconfig.json")]
+    [InlineData(".workspace", "workspace")]
+    [InlineData("src/.workspace", "src.workspace")]
+    public async Task ReadAsync_ShouldNameTheFilesByTheModelsPlaceInTheRepo(string modelPath, string name)
+    {
+        var files = AssertOk(await service.ReadAsync(ModelPath(modelPath.Split('/'))));
+
+        Assert.Equal($".dependinator/{name}.rules", files.RulesName);
+        Assert.Equal($".dependinator/{name}.layout", files.LayoutName);
+    }
+
+    // The repo can start above the folder that is open: the files are at the repo's root.
+    [Fact]
+    public async Task WriteAsync_ShouldWriteAtTheRepoRoot_WhenTheWorkspaceIsAFolderOfTheRepo()
+    {
+        var folder = Path.Combine(root, "src");
+        Directory.CreateDirectory(folder);
+        workspace.SetWorkspaceFolders([folder]);
+
+        AssertOk(await service.WriteAsync(Path.Combine(folder, "App.sln"), "rules\n", "layout\n"));
+
+        Assert.True(File.Exists(Path.Combine(root, ".dependinator", "src.App.rules")));
+    }
+
+    [Fact]
+    public async Task ReadAsync_ShouldSayNotInRepo_ForAModelWithoutARepoOrOutsideTheWorkspace()
+    {
+        var other = Path.Combine(Path.GetTempPath(), $"dep-model-files-other-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(other, ".git"));
+        var plain = Path.Combine(Path.GetTempPath(), $"dep-model-files-plain-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(plain);
+        try
+        {
+            // Outside the workspace folders
+            Assert.False(AssertOk(await service.ReadAsync(Path.Combine(other, "App.sln"))).IsInRepo);
+            AssertError(await service.WriteAsync(Path.Combine(other, "App.sln"), "rules\n", "layout\n"));
+            Assert.False(Directory.Exists(Path.Combine(other, ".dependinator")));
+
+            // A design model has no place in the repo
+            Assert.False(AssertOk(await service.ReadAsync("My design")).IsInRepo);
+
+            // In the workspace, but no git repo
+            workspace.SetWorkspaceFolders([plain]);
+            if (!IsInsideARepo(plain))
+                Assert.False(AssertOk(await service.ReadAsync(Path.Combine(plain, "App.sln"))).IsInRepo);
+        }
+        finally
+        {
+            Directory.Delete(other, recursive: true);
+            Directory.Delete(plain, recursive: true);
+        }
+    }
+
+    // The temp folder itself can be in a repo on a developer's machine
+    static bool IsInsideARepo(string folder)
+    {
+        for (var current = new DirectoryInfo(folder); current is not null; current = current.Parent)
+        {
+            if (Directory.Exists(Path.Combine(current.FullName, ".git")))
+                return true;
+        }
+        return false;
+    }
+}

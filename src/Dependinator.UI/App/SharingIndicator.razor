@@ -1,0 +1,85 @@
+@using Dependinator.UI.Modeling
+@using Dependinator.UI.Modeling.Sharing
+
+@inject IModelService modelService
+@inject IApplicationEvents applicationEvents
+@inject IDialogService dialogService
+@implements IDisposable
+
+@* Says that the diagram's layout and rules are only on this device while the repo could share
+   them with the team, so sharing is not forgotten; a click opens the dialog that shares it (or
+   keeps it personal, which also removes this). When the team's shared diagram arrives beside
+   one the user arranged, the dialog opens by itself: the user says which one it is to be. *@
+@{
+  var state = modelService.Sharing ?? SharingState.Unavailable;
+}
+@if (state.Status == SharingStatus.TeamFilesWaiting)
+{
+  <MudTooltip Text="Your team shares this diagram in the repo: click to choose theirs or yours">
+    <MudIconButton Icon="@Icons.Material.Outlined.Group" Size="Size.Small" Color="Color.Warning" OnClick="OpenAsync"
+                   aria-label="Your team shares this diagram" data-testid="sharing-indicator" />
+  </MudTooltip>
+}
+else if (state is { Status: SharingStatus.NotShared, HasOwnContent: true })
+{
+  <MudTooltip Text="This diagram is only on this device: click to share it with your team in the repo">
+    <MudIconButton Icon="@Icons.Material.Outlined.GroupAdd" Size="Size.Small" Color="Color.Inherit" OnClick="OpenAsync"
+                   aria-label="Share this diagram in the repo" data-testid="sharing-indicator" />
+  </MudTooltip>
+}
+
+@code {
+  // The model whose dialog was opened by itself: once per model and session
+  string askedFiles = "";
+
+  // The web host has no file watcher (in VS Code the extension says when the files changed)
+  static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+  readonly CancellationTokenSource disposed = new();
+
+  protected override void OnInitialized()
+  {
+    applicationEvents.UIStateChanged += OnChanged;
+    if (Dependinator.Core.Build.IsWeb)
+      _ = PollFilesAsync();
+  }
+
+  async Task PollFilesAsync()
+  {
+    using var timer = new PeriodicTimer(PollInterval);
+    try
+    {
+      while (await timer.WaitForNextTickAsync(disposed.Token))
+      {
+        try
+        {
+          await InvokeAsync(modelService.SyncSharedFilesIfChangedAsync);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+          Log.Exception(e, "Failed to look for changed shared files");
+        }
+      }
+    }
+    catch (OperationCanceledException) { }
+  }
+
+  void OnChanged() =>
+    _ = InvokeAsync(async () =>
+    {
+      StateHasChanged();
+      var state = modelService.Sharing ?? SharingState.Unavailable;
+      if (state.Status != SharingStatus.TeamFilesWaiting || askedFiles == state.LayoutName)
+        return;
+      askedFiles = state.LayoutName;
+      await OpenAsync();
+    });
+
+  Task OpenAsync() => SharingDialog.ShowAsync(dialogService);
+
+  public void Dispose()
+  {
+    applicationEvents.UIStateChanged -= OnChanged;
+    disposed.Cancel();
+    disposed.Dispose();
+  }
+}

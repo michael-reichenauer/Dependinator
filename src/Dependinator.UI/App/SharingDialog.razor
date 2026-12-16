@@ -1,0 +1,186 @@
+@using Dependinator.UI.Modeling
+@using Dependinator.UI.Modeling.Sharing
+
+@inject IModelService modelService
+@inject IApplicationEvents applicationEvents
+@implements IDisposable
+
+@* How the open diagram is shared with the team through its repo (docs/notes/MODEL-FILES.md):
+   its layout and rules as two files in `.dependinator/`, which the user commits with the code.
+   Shares it, takes the team's shared diagram, or keeps the diagram to this device. *@
+<MudDialog>
+  <TitleContent>
+    <MudText Typo="Typo.h6" data-testid="sharing-title">@Title</MudText>
+  </TitleContent>
+  <DialogContent>
+    <div style="max-width: 520px" data-testid="sharing-text">
+      @switch (State.Status)
+      {
+        case SharingStatus.NotShared:
+          <MudText Typo="Typo.body2">
+            The layout and rules of this diagram are only on this device. Share it, and Dependinator
+            keeps them as two small files in the repo. Commit them with your code: your teammates
+            then get the same diagram, and every branch has its own.
+          </MudText>
+          break;
+        case SharingStatus.TeamFilesWaiting:
+          <MudText Typo="Typo.body2">
+            Your team shares this diagram in the repo, and you have arranged it another way on this
+            device. Use the team's diagram, which replaces your layout and rules here, or keep
+            yours personal.
+          </MudText>
+          break;
+        case SharingStatus.Shared:
+          <MudText Typo="Typo.body2">
+            This diagram is shared in the repo. What you change in its layout and rules is written
+            to these files, and what your teammates change arrives with their commits. Commit the
+            files with your code.
+          </MudText>
+          break;
+        case SharingStatus.Personal:
+          <MudText Typo="Typo.body2">
+            This diagram is personal: its layout and rules stay on this device, and nothing is
+            written to the repo.
+            @if (State.HasTeamFiles)
+            {
+              <span> Your team shares a diagram of this model in the repo.</span>
+            }
+          </MudText>
+          break;
+        default:
+          <MudText Typo="Typo.body2">This diagram cannot be shared through a repo.</MudText>
+          break;
+      }
+      @if (State.Status != SharingStatus.Unavailable)
+      {
+        <MudText Typo="Typo.body2" Class="mt-3" Style="font-family: monospace" data-testid="sharing-files">
+          @State.LayoutName<br />@State.RulesName
+        </MudText>
+      }
+      @if (error is not null)
+      {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3" data-testid="sharing-error">@error</MudAlert>
+      }
+    </div>
+  </DialogContent>
+  <DialogActions>
+    @switch (State.Status)
+    {
+      case SharingStatus.NotShared:
+        <MudButton OnClick="() => ChooseAsync(SharingChoice.Personal)" Disabled="@isBusy"
+                   title="Stops reminding you; you can share it later from the menu"
+                   data-testid="sharing-keep-personal">Keep It Personal</MudButton>
+        <MudSpacer />
+        <MudButton OnClick="Close" data-testid="sharing-close">Not Now</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="ShareAsync" Disabled="@isBusy"
+                   data-testid="sharing-share">Share in the Repo</MudButton>
+        break;
+      case SharingStatus.TeamFilesWaiting:
+        <MudButton OnClick="ShareAsync" Disabled="@isBusy"
+                   title="Writes your layout and rules over the team's files"
+                   data-testid="sharing-share">Replace the Team's with Mine</MudButton>
+        <MudSpacer />
+        <MudButton OnClick="() => ChooseAsync(SharingChoice.Personal)" Disabled="@isBusy"
+                   data-testid="sharing-keep-personal">Keep Mine Personal</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="() => ChooseAsync(SharingChoice.Shared)"
+                   Disabled="@isBusy" data-testid="sharing-use-team">Use the Team's</MudButton>
+        break;
+      case SharingStatus.Shared:
+        <MudButton OnClick="() => ChooseAsync(SharingChoice.Personal)" Disabled="@isBusy"
+                   title="Stops reading and writing the files; they stay in the repo"
+                   data-testid="sharing-keep-personal">Keep It Personal from Now On</MudButton>
+        <MudSpacer />
+        <MudButton Color="Color.Primary" OnClick="Close" data-testid="sharing-close">Close</MudButton>
+        break;
+      case SharingStatus.Personal:
+        @if (State.HasTeamFiles)
+        {
+          <MudButton OnClick="() => ChooseAsync(SharingChoice.Shared)" Disabled="@isBusy"
+                     title="Replaces your layout and rules here with the team's"
+                     data-testid="sharing-use-team">Use the Team's</MudButton>
+        }
+        else
+        {
+          <MudButton OnClick="ShareAsync" Disabled="@isBusy" data-testid="sharing-share">Share in the Repo</MudButton>
+        }
+        <MudSpacer />
+        <MudButton Color="Color.Primary" OnClick="Close" data-testid="sharing-close">Close</MudButton>
+        break;
+      default:
+        <MudSpacer />
+        <MudButton Color="Color.Primary" OnClick="Close" data-testid="sharing-close">Close</MudButton>
+        break;
+    }
+  </DialogActions>
+</MudDialog>
+
+@code {
+  [CascadingParameter] IMudDialogInstance MudDialog { get; set; } = null!;
+
+  bool isBusy;
+  string? error;
+
+  SharingState State => modelService.Sharing ?? SharingState.Unavailable;
+
+  string Title =>
+    State.Status switch
+    {
+      SharingStatus.TeamFilesWaiting => "Your team shares this diagram",
+      SharingStatus.Shared => "Shared in the repo",
+      SharingStatus.Personal => "A personal diagram",
+      _ => "Share this diagram in the repo",
+    };
+
+  public static Task ShowAsync(IDialogService dialogService) =>
+    dialogService.ShowAsync<SharingDialog>(
+      (string?)null,
+      new DialogOptions { CloseOnEscapeKey = true, CloseButton = true, MaxWidth = MaxWidth.Small }
+    );
+
+  protected override void OnInitialized() => applicationEvents.UIStateChanged += OnChanged;
+
+  void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+  async Task ShareAsync()
+  {
+    (isBusy, error) = (true, null);
+    Result result;
+    try
+    {
+      result = await modelService.ShareInRepoAsync();
+    }
+    finally
+    {
+      isBusy = false;
+    }
+    if (result is Error e)
+    {
+      error = e.Message;
+      return;
+    }
+    applicationEvents.TriggerInfoReported(
+      $"Shared in the repo: commit {State.LayoutName} and {State.RulesName} with your code."
+    );
+    Close();
+  }
+
+  // Taking the team's diagram or keeping this one personal is done at once; the dialog then
+  // says what the diagram is now, with a way back.
+  async Task ChooseAsync(SharingChoice choice)
+  {
+    (isBusy, error) = (true, null);
+    try
+    {
+      await modelService.SetSharingChoiceAsync(choice);
+    }
+    finally
+    {
+      isBusy = false;
+    }
+    Close();
+  }
+
+  void Close() => MudDialog.Close();
+
+  public void Dispose() => applicationEvents.UIStateChanged -= OnChanged;
+}
