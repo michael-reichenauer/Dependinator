@@ -236,6 +236,37 @@ public class ModelSharingTests
         Assert.Equal("The screens", reloads[0].Nodes.Single(n => n.Name == "App.UI").Alias);
     }
 
+    // The first parse of a workspace model the user shares brings its sources' own diagrams
+    // before the first sync: they are written where the files say nothing, drawn notes too
+    [Fact]
+    public async Task SyncAsync_ShouldWriteWhatCameBeforeTheFirstSyncOfASharedDiagram()
+    {
+        await ShareAsync();
+        var shared = repoFiles;
+        sharing.Clear();
+
+        model = WithAlias(model, "App.UI", "The screens");
+        model = model with
+        {
+            Nodes =
+            [
+                .. model.Nodes,
+                Node("App.UI.Note", "App.UI", new Rect(5, 5, 50, 50), "None") with
+                {
+                    IsManual = true,
+                    IsNote = true,
+                },
+            ],
+        };
+        sharing.MarkCarried(new(["App.UI", "App.UI.Note"], [], false));
+        await SyncAsync(parsedClean: true);
+
+        Assert.NotEqual(shared, repoFiles);
+        Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
+        Assert.Contains("App.UI.Note", repoFiles.Value.Layout);
+        Assert.Empty(reloads);
+    }
+
     // Rules that name another node after a refresh are written, with the other rules
     [Fact]
     public async Task SyncAsync_ShouldWriteTheRulesARefreshRenamedTheNodesOf()

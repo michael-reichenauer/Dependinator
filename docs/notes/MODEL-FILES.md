@@ -256,8 +256,11 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   its bends only when every renamed end got its place back (bends are places). For a
   shared diagram `RenameGuess.Carried` names the nodes, the line ids and whether rules
   changed, and `ModelSharing` writes just those over what the files say. Rules follow
-  only after a parse without errors (`withRules`): they are decisions, nothing of the old
-  name is kept for them, and code that is gone may only not compile. A label that was
+  only after a parse without errors: they are decisions, nothing of the old name is kept
+  for them, and code that is gone may only not compile. A rename seen by a parse with
+  errors (common in the middle of a change) waits in `RenamedRefs.Renames` for the next
+  parse without, and is dropped when the old node is there again by then. Kept in memory
+  only: a restart in between leaves the rule on the old name. A label that was
   carried is taken off the old line, so none is parked to come back, older than the
   user's later change, when the rename is undone.
 - **Which nodes go is `ClearNotUpdated`'s question, not the stamp's** (review, Dec 16): a
@@ -327,9 +330,12 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
 - Only when the source is new in the workspace model, like the saved model: later changes
   of the source's files do not flow into the workspace model, which is a diagram of its own.
 - Names are the source's own: a root the workspace renamed on a name clash
-  (`WorkspaceItems.Renamed`) gets nothing from files, so its saved model is taken
-  (`SourceLayout.IsAbout`; that route maps the names).
+  (`WorkspaceItems.Renamed`) takes its saved model, which maps the names
+  (`SourceLayout.IsRootRenamed`, and `IsAbout` for files that name no node of the source).
+  Without a saved model the files are applied to the names that fit (in C# all but the root).
 - For a workspace diagram that is itself shared, what came along is marked like a carry
   (`SourceLayout.Brought`, `ModelSharing.MarkCarried`): written to `workspace.layout` where
-  that file says nothing about those nodes. Before, the next sync applied the files and
-  the brought layout was gone again.
+  that file says nothing about those nodes, with the notes and drawn nodes that came along.
+  Before, the next sync applied the files and the brought layout was gone again. Also at
+  the first sync of a diagram the user shares (`isFirstOfShared`: the first parse on a
+  device whose saved model is gone comes before it).

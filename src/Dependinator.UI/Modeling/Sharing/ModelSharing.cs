@@ -204,8 +204,9 @@ class ModelSharing(
             return false; // Another model was opened meanwhile
         if (syncedPath != path)
         {
+            // What was carried is of this model (Clear resets it when another is opened): the
+            // parse that carried can come before the first sync
             (syncedFiles, syncedModelFiles, syncedPath, isEdited, canDropMissing) = (null, null, path, false, false);
-            carried = null;
         }
 
         if (!found.IsInRepo)
@@ -243,7 +244,11 @@ class ModelSharing(
 
         // What a refresh carried over to moved or renamed nodes is written. Not when the files
         // changed as well: they came with the code, and say what the new nodes are to look like.
-        var carriedOver = isChangedOutside ? null : carried;
+        // At the first sync of a diagram the user shares, the files are new to this session
+        // but not to the user: what came with the first parse (a source's own diagram in a
+        // workspace model) is written where they say nothing.
+        var isFirstOfShared = syncedFiles is null && choice == SharingChoice.Shared;
+        var carriedOver = isChangedOutside && !isFirstOfShared ? null : carried;
         carried = null;
 
         if (choice != SharingChoice.Shared)
@@ -273,7 +278,7 @@ class ModelSharing(
                 return e;
             }
         }
-        else if (carriedOver is not null && syncedFiles is not null)
+        else if (carriedOver is not null && (syncedFiles is not null || isFirstOfShared))
         {
             // Only the carried nodes and lines are written as the model has them, and only the
             // ones the files say nothing about; the rules as the model has them when one of
@@ -286,6 +291,28 @@ class ModelSharing(
             var own = model.Nodes.Where(n => names.Contains(n.Name)).ToDictionary(n => n.Name);
             var applied = theirs.ApplyTo(model);
             applied = applied with { Nodes = [.. applied.Nodes.Select(n => own.GetValueOrDefault(n.Name, n))] };
+            // Notes, zones and drawn nodes that came along are no nodes of the files yet
+            var all = carriedOver.Nodes.ToHashSet(StringComparer.Ordinal);
+            var there = applied.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+            var linked = applied.Links.Select(l => (l.SourceName, l.TargetName)).ToHashSet();
+            applied = applied with
+            {
+                Nodes =
+                [
+                    .. applied.Nodes,
+                    .. model.Nodes.Where(n => n.IsManual && all.Contains(n.Name) && !there.Contains(n.Name)),
+                ],
+                Links =
+                [
+                    .. applied.Links,
+                    .. model.Links.Where(l =>
+                        l.IsManual
+                        && all.Contains(l.SourceName)
+                        && all.Contains(l.TargetName)
+                        && !linked.Contains((l.SourceName, l.TargetName))
+                    ),
+                ],
+            };
             applied = WithLinesOf(model, applied, carriedOver.Lines);
             if (carriedOver.IsRules)
             {
@@ -300,7 +327,7 @@ class ModelSharing(
                     AcceptedCycles = model.AcceptedCycles,
                 };
             }
-            files = ModelFiles.Of(applied, syncedFiles, keepMissing: true);
+            files = ModelFiles.Of(applied, syncedFiles ?? theirs, keepMissing: true);
             carried = carriedOver; // Stays for the next sync when the write fails or throws
             if (files != theirs && await modelFilesService.WriteAsync(path, files.Rules, files.Layout) is Error e)
                 return e;

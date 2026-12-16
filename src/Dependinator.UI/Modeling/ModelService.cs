@@ -607,16 +607,16 @@ class ModelService : IModelService, IDisposable
             // Code that was moved or renamed keeps what the user set on it. For a shared
             // diagram that is a change of its files, written like an edit unless the files
             // changed with the code (ModelSharing.MarkCarried).
-            // Rules are decisions: they follow a rename only after a parse without errors,
-            // when code that is gone is really gone
-            if (RenameGuess.CarryOver(model, withRules: model.ParseProblems.Count == 0) is { IsEmpty: false } carried)
+            var carried = RenameGuess.CarryOver(model, out var renames);
+            modelStructureService.ClearNotUpdated(model);
+            carried = carried with { IsRules = ruleRenames.Apply(model, path, renames) };
+            if (!carried.IsEmpty)
             {
                 sharing.MarkCarried(carried);
                 // A carried hidden or dimmed state: the parse set the lines' visibility before
                 LineVisibility.Update(model);
                 model.BumpVisibilityVersion();
             }
-            modelStructureService.ClearNotUpdated(model);
             PassThroughService.UpdatePassThroughFlags(model);
         }
         MarkParsed(isAllParsed: changedKinds is null || !ModelPaths.IsWorkspace(path));
@@ -893,6 +893,7 @@ class ModelService : IModelService, IDisposable
                         // is now; without files, as its own model was saved here
                         var sourceModel =
                             files is not null
+                            && !(savedModel is not null && SourceLayout.IsRootRenamed(savedModel, rootName))
                             && SourceLayout.Parsed(model, rootName) is { } parsed
                             && SourceLayout.IsAbout(files, parsed)
                                 ? files.ApplyTo(parsed)
@@ -1358,6 +1359,8 @@ class ModelService : IModelService, IDisposable
         await InRefreshGateAsync(path, async () => result = await sharing.ShareAsync(path));
         return result;
     }
+
+    readonly RenamedRefs.Renames ruleRenames = new();
 
     public async Task<MissingCode> GetSharedMissingCodeAsync() =>
         new(await sharing.GetMissingCodeAsync(modelMgr.ModelPath), isParsedClean);

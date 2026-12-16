@@ -33,8 +33,11 @@ static class RenameGuess
             new([.. Nodes, .. other.Nodes], [.. Lines, .. other.Lines], IsRules || other.IsRules);
     }
 
-    public static Carried CarryOver(IModel model, bool withRules = true)
+    // names: each node that is going by its name, with the name of the node it is now. The
+    // rules follow by those once the old nodes are removed (RenamedRefs.Renames).
+    public static Carried CarryOver(IModel model, out IReadOnlyDictionary<string, string> names)
     {
+        names = new Dictionary<string, string>();
         var stamp = model.UpdateStamp;
         var gone = Gone(model);
         if (gone.Count == 0)
@@ -159,9 +162,8 @@ static class RenameGuess
                 container.IsChildrenLayoutRequired = true;
             }
         }
-        var names = matches.ToDictionary(m => m.Key.Name, m => m.Value.Name);
-        var lines = RenamedRefs.CarryLines(model, matches, placed);
-        return new(carried, lines, withRules && RenamedRefs.CarryRules(model, names));
+        names = matches.ToDictionary(m => m.Key.Name, m => m.Value.Name);
+        return new(carried, RenamedRefs.CarryLines(model, matches, placed), false);
     }
 
     // The nodes the refresh is about to remove, as StructureService.ClearNotUpdated decides:

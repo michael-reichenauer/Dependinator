@@ -26,15 +26,16 @@ public class RenameGuessTests
         links = [];
         beforeCarry?.Invoke();
         beforeCarry = null;
-        last = RenameGuess.CarryOver(model, withRules);
+        last = RenameGuess.CarryOver(model, out var names);
         var carried = last.Nodes;
         structure.ClearNotUpdated(model);
+        last = last with { IsRules = renames.Apply(model, "/repo/App.sln", names) };
         return carried;
     }
 
     // Run when the next parse has added its nodes: what drawing the parse while it runs does
     Action? beforeCarry;
-    bool withRules = true;
+    readonly RenamedRefs.Renames renames = new();
 
     // The links the next parse gives
     (string Source, string Target)[] links = [];
@@ -335,21 +336,55 @@ public class RenameGuessTests
         Assert.DoesNotContain(LineId.From("App.UI", "App.Core"), model.PendingLineLabels.Keys);
     }
 
-    // Rules are decisions: after a parse with errors, code that is gone may only not compile
+    // Rules are decisions: after a parse with errors, code that is gone may only not compile.
+    // They follow at the next parse without errors, also a rename made again meanwhile
     [Fact]
-    public void CarryOver_ShouldLeaveTheRules_WhenAskedTo()
+    public void CarryOver_ShouldLetTheRulesFollow_AtTheNextParseWithoutErrors()
     {
         using var model = new ModelMgr(new StateMgr()).UseModel();
         Parse(model, Namespace("App"), Namespace("App.Core"), Namespace("App.UI"), Type("App.Core.Parser"));
         model.AddRule(new ArchitectureRule("App.Core", "App.UI"));
         NodeOf(model, "App.Core").SetAlias("Core");
 
-        withRules = false;
+        model.SetParseProblems([new("1 error", 1)]);
         Parse(model, Namespace("App"), Namespace("App.Kernel"), Namespace("App.UI"), Type("App.Kernel.Parser"));
 
         Assert.False(last.IsRules);
         Assert.Equal("App.Core", Assert.Single(model.Rules).FromName);
         Assert.Equal("Core", NodeOf(model, "App.Kernel").Alias);
+
+        Parse(model, Namespace("App"), Namespace("App.Base"), Namespace("App.UI"), Type("App.Base.Parser"));
+        Assert.Equal("App.Core", Assert.Single(model.Rules).FromName);
+
+        model.SetParseProblems([]);
+        Parse(model, Namespace("App"), Namespace("App.Base"), Namespace("App.UI"), Type("App.Base.Parser"));
+
+        Assert.True(last.IsRules);
+        Assert.Equal("App.Base", Assert.Single(model.Rules).FromName);
+    }
+
+    // The old node is there again at the parse without errors: it only did not compile
+    [Fact]
+    public void CarryOver_ShouldLeaveTheRules_WhenTheOldNodeIsBack()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        Parse(model, Namespace("App"), Namespace("App.Core"), Type("App.Core.Parser"));
+        model.AddRule(new ArchitectureRule("App.Core.Parser", "App"));
+
+        model.SetParseProblems([new("1 error", 1)]);
+        Parse(model, Namespace("App"), Namespace("App.Tools"), Type("App.Tools.Parser"));
+        model.SetParseProblems([]);
+        Parse(
+            model,
+            Namespace("App"),
+            Namespace("App.Core"),
+            Namespace("App.Tools"),
+            Type("App.Core.Parser"),
+            Type("App.Tools.Parser")
+        );
+
+        Assert.False(last.IsRules);
+        Assert.Equal("App.Core.Parser", Assert.Single(model.Rules).FromName);
     }
 
     // What the user set on the new node while the parse was drawn is not replaced

@@ -6,8 +6,47 @@ namespace Dependinator.UI.Modeling;
 // (RenameGuess): the rules and what goes with them, and what the user set on its lines.
 static class RenamedRefs
 {
+    // The renames that the rules have not followed yet. Rules are decisions, and nothing of
+    // the old name is kept for them, so they follow only after a parse without errors, when
+    // code that is gone is really gone: a rename seen by a parse with errors (common in the
+    // middle of a change) waits here for the next parse without.
+    public class Renames
+    {
+        string path = "";
+        readonly Dictionary<string, string> names = new(StringComparer.Ordinal);
+
+        // After a refresh of the model at path removed the nodes it did not get: adds the
+        // renames it found and, when the parse had no errors, lets the rules follow all that
+        // wait. A rename whose old node is there again was no rename. Returns whether a rule
+        // (or what goes with them) names another node now.
+        public bool Apply(IModel model, string path, IReadOnlyDictionary<string, string> found)
+        {
+            if (this.path != path)
+                names.Clear();
+            this.path = path;
+            foreach (var (oldName, newName) in found)
+            {
+                // Renamed again since: what waits for the name in between goes on to the new one
+                foreach (var waiting in names.Where(n => n.Value == oldName).Select(n => n.Key).ToList())
+                    names[waiting] = newName;
+                names[oldName] = newName;
+            }
+            if (names.Count == 0 || model.ParseProblems.Count > 0)
+                return false;
+
+            var ready = names
+                .Where(n =>
+                    !model.Nodes.ContainsKey(NodeId.FromName(n.Key))
+                    && model.Nodes.ContainsKey(NodeId.FromName(n.Value))
+                )
+                .ToDictionary(n => n.Key, n => n.Value);
+            names.Clear();
+            return CarryRules(model, ready);
+        }
+    }
+
     // Rules, dismissed rules, allowed dependencies and accepted cycles that name a node that
-    // is going name the node it is now. Returns whether any did.
+    // is gone name the node it is now. Returns whether any did.
     public static bool CarryRules(IModel model, IReadOnlyDictionary<string, string> names)
     {
         if (names.Count == 0)

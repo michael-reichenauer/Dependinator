@@ -85,6 +85,12 @@ static class SourceLayout
         };
     }
 
+    // Whether the workspace model names the source's root another way than the source's own
+    // saved model does (a name clash with another source): the source's files then name its
+    // root, and for some languages all in it, by names the workspace model does not have.
+    public static bool IsRootRenamed(ModelDto savedModel, string rootName) =>
+        SourceRootName(savedModel, rootName) is { } ownName && ownName != rootName;
+
     // Whether the files say something about a node of the source as parsed. They name nodes
     // as the source's own model does, so they say nothing about a source whose root the
     // workspace renamed on a name clash (the saved model's names are mapped, see Apply).
