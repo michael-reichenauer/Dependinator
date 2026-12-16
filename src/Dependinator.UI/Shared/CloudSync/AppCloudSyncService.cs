@@ -462,7 +462,20 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
             }
         }
 
-        // The user's part is stored before a snapshot of this device is: a cloud copy with a
+        // A model the cloud does not have starts with its snapshot: the list is of snapshots,
+        // and a part stored without one could not be seen or deleted from any device.
+        if (cloud is null)
+        {
+            var pushResult = await cloudSyncService.PushAsync(modelPath, model);
+            if (pushResult is not CloudModelMetadata pushed)
+                return pushResult.Error;
+            Log.Info("Sent the snapshot", modelPath);
+            cloud = pushed with { UserPartVersion = theirs.Exists ? theirs.Version : null };
+            UpsertCloudModel(cloud);
+            snapshotHash = pushed.ContentHash;
+        }
+
+        // Beside a snapshot the cloud has, the user's part is stored before this device's is: a cloud copy with a
         // snapshot and no user's part is one made before the two parts, whose snapshot is
         // read for it (above). Sent the other way round, a sync that failed between the two
         // left this device's own snapshot to be read as the cloud's side the next time.
@@ -479,25 +492,30 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
                 break;
             }
 
-            // Another device stored its own in between: merged with that, and sent again.
-            // A part that is gone (the cloud's model was deleted) is not one that says nothing.
+            // A part that is gone: the cloud's model was deleted meanwhile, which is not a part
+            // that says everything was removed. The next check finds no model in the list and
+            // sends this device's, snapshot and part.
+            if (!theirs.Exists)
+            {
+                RemoveCloudModel(modelPath);
+                return Result.Ok;
+            }
+
+            // Another device stored its own in between: merged with that, and sent again
             if (attempt == MaxUserPartAttempts)
                 return Result.Ok;
-            merged = Merge(mark, ours, theirs.Exists ? FilesOf(theirs) : null);
+            merged = Merge(mark, ours, FilesOf(theirs));
         }
-        if (cloud is not null)
-        {
-            cloud = cloud with { UserPartVersion = theirs.Version };
-            UpsertCloudModel(cloud);
-        }
+        cloud = cloud with { UserPartVersion = theirs.Version };
+        UpsertCloudModel(cloud);
 
         // A snapshot that could not be sent is sent by the next sync: the user's part is
         // stored by now, which the mark says either way.
         Error? snapshotError = null;
-        if (cloud is null || isParsedHere)
+        if (isParsedHere)
         {
             string structureHash = CloudModelSerializer.GetStructureHash(model);
-            if (cloud is not null && (structureHash == snapshotHash || structureHash == cloud.ContentHash))
+            if (structureHash == snapshotHash || structureHash == cloud.ContentHash)
                 snapshotHash = structureHash;
             else if (
                 await cloudSyncService.PushAsync(modelPath, model) is var pushResult

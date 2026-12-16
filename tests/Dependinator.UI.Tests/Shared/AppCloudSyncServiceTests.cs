@@ -317,21 +317,30 @@ public class AppCloudSyncServiceTests
             return Task.CompletedTask;
         };
         AssertOk(await device.Sut.SyncNowAsync());
+        Assert.NotEqual(CloudSyncState.IsSynced, device.Sut.GetCloudSyncState());
+        AssertOk(await device.Sut.SyncNowAsync());
 
         Assert.Equal(("The core", "The API"), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.NotNull(cloud.Snapshot);
         Assert.Contains("The core", cloud.UserPart!.Layout);
         Assert.Contains("The API", cloud.UserPart.Layout);
+        Assert.Equal(CloudSyncState.IsSynced, device.Sut.GetCloudSyncState());
     }
 
-    // A sync that stored the user's part and could not send the snapshot: the edits made
-    // until the next one are edits, not differences from a cloud copy to give way to
+    // A sync that stored the user's part and could not send the snapshot of a new parse: the
+    // edits made until the next one are edits, not differences from a cloud copy to give way to
     [Fact]
     public async Task Sync_ShouldKeepLaterEdits_WhenTheSnapshotCouldNotBeSent()
     {
-        FakeCloud cloud = new() { PushError = new Error("Push failed.") };
+        FakeCloud cloud = new();
         Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        device.Parse([Core, Api, Web]);
         device.SetAlias(Core, "The core");
+        cloud.PushError = new Error("Push failed.");
         AssertError(await device.Sut.SyncNowAsync());
+        Assert.Contains("The core", cloud.UserPart!.Layout);
 
         device.SetAlias(Core, "Renamed since");
         cloud.PushError = null;
@@ -339,8 +348,23 @@ public class AppCloudSyncServiceTests
 
         Assert.Equal("Renamed since", device.AliasOf(Core));
         Assert.Contains("Renamed since", cloud.UserPart!.Layout);
-        Assert.NotNull(cloud.Snapshot);
+        Assert.Contains(cloud.Snapshot!.Model.Nodes, n => n.Name == Web);
         Assert.Equal(0, device.ModelChanges);
+    }
+
+    // Nothing of a model is left in the cloud when its first snapshot cannot be sent: a part
+    // without a snapshot is in no list, and nobody could delete it
+    [Fact]
+    public async Task Sync_ShouldStoreNoUsersPart_WhenTheFirstSnapshotCouldNotBeSent()
+    {
+        FakeCloud cloud = new() { PushError = new Error("Push failed.") };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+
+        AssertError(await device.Sut.SyncNowAsync());
+
+        Assert.Null(cloud.UserPart);
+        Assert.Null(device.Model.CloudSync);
     }
 
     // Signed in with another account, the model's mark is of another cloud copy: merged from

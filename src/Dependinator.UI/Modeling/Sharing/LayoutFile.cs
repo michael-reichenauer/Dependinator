@@ -77,8 +77,8 @@ static class LayoutFile
         foreach (var node in model.Nodes)
             parentOf[node.Name] = node.ParentName;
         var bentIn = model
-            .Lines.Where(l => IsUserRouted(l) && l.Ends is not null)
-            .Select(l => DrawnIn(l.Ends!.Source, l.Ends.Target, parentOf))
+            .Lines.Where(IsUserRouted)
+            .Select(l => Ends(l, oldEnds) is { } ends ? DrawnIn(ends.Source, ends.Target, parentOf) : null)
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
 
@@ -608,21 +608,33 @@ static class LayoutFile
                 ends[inheritId] = (source, target, true);
         }
 
-        foreach (var link in model.Links)
+        // First the lines of the default view, then (for what is left, at a cost of the depth
+        // squared per link) the lines between any two of them that a view can draw
+        foreach (bool isEveryPair in new[] { false, true })
         {
-            if (unknown.Count == 0)
-                return;
-            var (source, target) = (Path(link.SourceName), Path(link.TargetName));
-            int common = 0;
-            while (common < source.Count && common < target.Count && source[common] == target[common])
-                common++;
-            if (common < source.Count && common < target.Count)
-                Try(source[common], target[common]);
-            // From the source up to the container of both, and from there down to the target
-            for (int i = source.Count - 1; i >= Math.Max(common, 1); i--)
-                Try(source[i], source[i - 1]);
-            for (int i = Math.Max(common, 1); i < target.Count; i++)
-                Try(target[i - 1], target[i]);
+            foreach (var link in model.Links)
+            {
+                if (unknown.Count == 0)
+                    return;
+                var (source, target) = (Path(link.SourceName), Path(link.TargetName));
+                int common = 0;
+                while (common < source.Count && common < target.Count && source[common] == target[common])
+                    common++;
+                if (isEveryPair)
+                {
+                    for (int i = common; i < source.Count; i++)
+                    for (int j = common; j < target.Count; j++)
+                        Try(source[i], target[j]);
+                    continue;
+                }
+                if (common < source.Count && common < target.Count)
+                    Try(source[common], target[common]);
+                // From the source up to the container of both, and from there down to the target
+                for (int i = source.Count - 1; i >= Math.Max(common, 1); i--)
+                    Try(source[i], source[i - 1]);
+                for (int i = Math.Max(common, 1); i < target.Count; i++)
+                    Try(target[i - 1], target[i]);
+            }
         }
     }
 

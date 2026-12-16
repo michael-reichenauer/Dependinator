@@ -681,6 +681,29 @@ public class ModelFilesTests
 
         Assert.Contains("""{"line":["App.UI","App.Core"],"bends":[[1,2]]}""", layout);
         Assert.Contains("""{"line":["App.UI.View","App.UI"],"bends":[[3,4]]}""", layout);
+        // With the places of the nodes the lines are bent around
+        Assert.Contains("""{"in":"App",""", layout);
+    }
+
+    // A line drawn between nodes of two containers, as a selected stub's lines are
+    [Fact]
+    public void Of_ShouldNameABentLineBetweenContainersOfAModelThatWasRead()
+    {
+        var model = Parsed() with
+        {
+            Links = [new LinkDto("App.UI.View", "App.Core", "Type")],
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI.View", "App.Core").Value,
+                    SegmentPoints = [new Pos(5, 6)],
+                    IsSegmentsUserSet = true,
+                },
+            ],
+        };
+
+        Assert.Contains("""{"line":["App.UI.View","App.Core"],"bends":[[5,6]]}""", ModelFiles.Of(model).Layout);
     }
 
     static ModelDto Parsed() =>
