@@ -420,24 +420,25 @@ public class ModelFilesTests
     [Fact]
     public void Of_ShouldNameALineOfASavedModelAsTheOldTextDoes()
     {
-        // A saved model has only the id of a routed line without a label
+        // A saved model has only the id of a routed line without a label, and no link runs
+        // between these two to find it by
         var saved = Parsed() with
         {
             Lines =
             [
                 new LineDto
                 {
-                    LineId = LineId.FromInheritance("App.UI", "App.Core").Value,
+                    LineId = LineId.FromInheritance("App.Shared", "App.Core").Value,
                     SegmentPoints = [new Pos(7, 8)],
                     IsSegmentsUserSet = true,
                 },
             ],
         };
-        var previous = new ModelFiles("", """{"line":["App.UI","App.Core"],"inherits":true,"bends":[[1,2]]}""");
+        var previous = new ModelFiles("", """{"line":["App.Shared","App.Core"],"inherits":true,"bends":[[1,2]]}""");
 
         Assert.DoesNotContain("line", ModelFiles.Of(saved).Layout);
         Assert.Contains(
-            """{"line":["App.UI","App.Core"],"inherits":true,"bends":[[7,8]]}""",
+            """{"line":["App.Shared","App.Core"],"inherits":true,"bends":[[7,8]]}""",
             ModelFiles.Of(saved, previous).Layout
         );
     }
@@ -651,6 +652,65 @@ public class ModelFilesTests
         };
 
     // A model as a parse and the layout make it of the code: nothing set by the user.
+    // A model that was read (a saved one, a cloud copy) has its lines by id alone, a hash of
+    // their ends: the lines the user bent are found among the pairs the links run between
+    [Fact]
+    public void Of_ShouldNameTheBentLinesOfAModelThatWasRead()
+    {
+        var model = Parsed() with
+        {
+            Links = [new LinkDto("App.UI.View", "App.Core", "Type")],
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI", "App.Core").Value,
+                    SegmentPoints = [new Pos(1, 2)],
+                    IsSegmentsUserSet = true,
+                },
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI.View", "App.UI").Value,
+                    SegmentPoints = [new Pos(3, 4)],
+                    IsSegmentsUserSet = true,
+                },
+            ],
+        };
+
+        var layout = ModelFiles.Of(model).Layout;
+
+        Assert.Contains("""{"line":["App.UI","App.Core"],"bends":[[1,2]]}""", layout);
+        Assert.Contains("""{"line":["App.UI.View","App.UI"],"bends":[[3,4]]}""", layout);
+        // With the places of the nodes the lines are bent around
+        Assert.Contains("""{"in":"App",""", layout);
+    }
+
+    // A line drawn between nodes of two containers, as a selected stub's lines are
+    [Fact]
+    public void Of_ShouldNameABentLineBetweenContainersOfAModelThatWasRead()
+    {
+        var model = Parsed() with
+        {
+            Links = [new LinkDto("App.UI.View", "App.Core", "Type")],
+            Lines =
+            [
+                new LineDto
+                {
+                    LineId = LineId.From("App.UI.View", "App.Core").Value,
+                    SegmentPoints = [new Pos(5, 6)],
+                    IsSegmentsUserSet = true,
+                },
+            ],
+        };
+
+        var layout = ModelFiles.Of(model).Layout;
+
+        Assert.Contains("""{"line":["App.UI.View","App.Core"],"bends":[[5,6]]}""", layout);
+        // Drawn in the container of both, whose places the bends go around
+        Assert.Contains("""{"in":"App",""", layout);
+        Assert.DoesNotContain("""{"in":"App.UI",""", layout);
+    }
+
     static ModelDto Parsed() =>
         new()
         {

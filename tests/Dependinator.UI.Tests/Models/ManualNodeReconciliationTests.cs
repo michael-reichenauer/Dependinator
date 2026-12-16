@@ -10,6 +10,23 @@ public class ManualNodeReconciliationTests
 {
     static StructureService CreateStructureService() => new(new Mock<ILineService>().Object);
 
+    // A model that was just cleared for a load has a root with nothing in it, and a refresh of
+    // the model before it can end at that moment. Without its root the next node added looked
+    // for its parents for ever (a stack overflow that ended the app).
+    [Fact]
+    public void ClearNotUpdated_ShouldKeepTheRoot_OfAModelWithNothingInIt()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+        var structureService = CreateStructureService();
+        model.UpdateStamp = new DateTime(2024, 1, 1);
+
+        structureService.ClearNotUpdated(model);
+        structureService.AddOrUpdateNode(model, new Dependinator.Core.Parsing.Node("App.Core", new()));
+
+        Assert.True(model.Nodes.ContainsKey(model.Root.Id));
+        Assert.True(model.Nodes.ContainsKey(NodeId.FromName("App.Core")));
+    }
+
     [Fact]
     public void ClearNotUpdated_ShouldKeepManualNode_EvenWhenStale()
     {

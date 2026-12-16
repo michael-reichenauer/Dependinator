@@ -16,4 +16,6 @@ internal interface ICloudSyncRpcService
     Task<Result<CloudModelMetadata>> PushAsync(CloudModelDocument document);
     Task<Result<CloudModelDocument>> PullAsync(string modelKey);
     Task<Result> DeleteAsync(string modelKey);
+    Task<Result<CloudUserPart>> PullUserPartAsync(string modelKey);
+    Task<Result<CloudUserPartResult>> PushUserPartAsync(string modelKey, CloudUserPartUpdate update);
 }

@@ -31,7 +31,6 @@ public class ModelServiceIncludeTestProjectsTests
             progressService.Object,
             vsCodeSendService.Object,
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<ICloudCopyCheck>(),
             Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
         );
 

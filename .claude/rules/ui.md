@@ -274,15 +274,11 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   tile. Drawing a tile syncs the lines to its zoom and area, so `GetTile` also syncs them on a
   cache hit of another tile than the one they follow (`syncedKey`).
 - The cloud sync checks the sync state every 5 s while the UI is active (`AppCloudSyncService`,
-  `ActiveRefreshInterval`) and compares the model's content hash, signed in or not: hashing the
-  demo took 550-700 ms in the browser app, a stop every 5 s while panning (Michael, Nov 14).
-  The hash is kept while `IModelService.ContentStamp` is unchanged: save requests and model
-  loads (bumped after the change) and the path. Like the local save it leaves out a lazy layout
-  (the next save shows it). The layout generation and `StructureVersion` stay out of it: they
-  also move for zooming into new containers and for the explorer's line focus, and each move
-  hashed again (found by measuring and in review). A push caches the hash
-  of what it pushed, or the check compared an older hash with the new baseline and pushed again
-  and again (found in review).
+  `ActiveRefreshInterval`), signed in or not. What it compares (the model's rules and layout
+  texts, its structure hash) is kept while `IModelService.ContentStamp` / `StructureStamp` are
+  unchanged: uncached, hashing the demo took 550-700 ms in the browser app, a stop every 5 s
+  while panning (Michael, Nov 14). The layout generation and `StructureVersion` stay out of
+  the stamps: they also move for zooming into new containers and the explorer's line focus.
 - Pausing every few seconds while panning is not the view save: it writes only the small view
   record (`TriggerViewSave`, at most every 10 s).
 - `CreateModelTile` logs `Tile ((x,y,z)): N chars in Mms` to the app log (`~/Dependinator.log`):
@@ -485,126 +481,119 @@ was removed on Nov 14 2026 at Michael's request: the stubs made it unneeded. Don
   (the `/workspaces/Dependinator` symlink and the real path): an artifact of the session, not
   a bug in the list.
 
-## Cloud sync: what counts as a change (Nov 23 2026)
+## Cloud sync: a snapshot one way, rules and layout line by line (Dec 16 2026)
 
-Michael got "Sync Conflict" at nearly every open. A conflict is "the model changed here and in
-the cloud since the last sync" (`AppCloudSyncService.CompareToBaseline`, content hashes against
-the saved baseline), and the design assumes only the user changes a model. Measured on the demo
-model, the hash also moved for things nobody did. Part 1 of the fix (PR #285) removes three
-of them; part 2 is the rule "only an edit of the user's can conflict" (the next section).
-- **Loading a saved model must give the saved model.** A pass-through node has no stored
-  boundary, so `Node.AddChild` flagged the node it fills for a layout on every load, until that
-  node was opened on screen. `PassThroughService.UpdatePassThroughFlags` clears the flag, and
-  nothing flags a node that `NodeLayout.IsFilledByPassThrough`
-  (`ModelServiceSavedModelTests`). Anything a load derives and the DTO saves needs the same
-  care: load, hash, compare.
-- **A fix that changes what a load gives changes the hash of every saved model**, so each
-  synced model looked changed at its first open after the update: pushed from the first device,
-  a conflict on the second (found in review). `SetNodeAndLinkDtos` reports a load that changed
-  the saved model and `ICloudCopyCheck.AcceptLoadChangeAsync` moves the baseline's local hash
-  from the saved model's to the loaded one's (only when the saved model is the synced one), and
-  the model is saved. A new load-time correction must be reported there too.
-- **The baseline of a pull is the cloud's hash** (`PulledModel.ContentHash`, the pushing app's),
-  not a hash made here from the pulled model: another app version writes the DTO differently,
-  so the cloud copy looked changed right after the pull.
-- **The parse after opening a saved model waits for the sync check** (`ICloudCopyCheck`,
-  `ModelService.RefreshAfterCloudCheckAsync`): a newer cloud copy is pulled first and parsed
-  then. Only for a model with a baseline, and at most `StartCheckTimeout` (15 s, for an API
-  that starts cold; a later answer meets a parsed model, the old conflict). Parsed first, the
-  model had changed here too when the check came back from the network. Every other parse
-  waits for that check too (`ModelService.cloudCheck`: a file saved right after the open), and
-  a pull waits for a running parse (`ReplaceCurrentModelAsync` takes `refreshGate`: replaced
-  mid-parse, the nodes the parse had passed looked removed and lost their layout). So nothing
-  that holds `refreshGate` may wait for the cloud sync: the pull would wait for it in turn.
-- **A pull is of the model it was asked for** (found in review): the copy arrives seconds
-  later, and the user may have opened another model. `ReplaceCurrentModelAsync(modelPath, …)`
-  refuses then (it once wrote the copy over the other model's saved file), the automatic pull
-  drops it without an error, and `PullNewerAsync` counts only a pull of its own model
-  (`ModelPull`). A pulled copy keeps this device's view (zoom, offset): it comes with the
-  pushing device's, which moved the diagram under the user.
-- `ConfigService.SetAsync` is one update at a time. It reads, changes and writes the whole
-  config, so of two at once one was lost, a sync baseline among them. The service is scoped,
-  like the browser storage it writes, and the wait for the lock has a time limit: the first
-  version's static lock was never released once a page closed during an update (its storage
-  call never returns), and no circuit of the server host started any more, which the e2e run
-  showed as every test failing at "app ready" from some point on.
-- Still view-dependent, hence part 2: a container laid out the first time it is shown (lazy
-  layout) changes the saved model, which lines are saved depends on what was shown, and `Lines`
-  are saved in creation order (a parsed and a loaded model differ once). Stripping the automatic
-  layout from the hash was looked at and dropped: a pan or zoom inside a container
-  (`NodeEditCommand`) is the user's but does not set `IsChildrenLayoutCustomized`, so it cannot
-  be told from a lazy layout without an "edited by the user" mark.
-- Changing how the hash is made changes it for every saved baseline: each device then sees a
-  local change, and with a second device a conflict. It needs a baseline migration.
-- No baseline with differing copies is a conflict by design (`CompareWithoutBaseline`): a new
-  codespace, cleared site data, or two hosts on one path (the dev host and VS Code in one
-  devcontainer have separate storage and the same cloud key). Since part 2 only when the user
-  edited the model here: a model that was only parsed takes the cloud copy.
-
-## Cloud sync: only the user's edits can conflict (Nov 23 2026)
-
-Part 2. The content hash cannot tell an edit from what the app made of the model (a parse on
-other code, a lazy layout, shifted line numbers), so the model carries a mark instead.
-- **`Model.HasUserEdits`** (saved in `ModelDto`, left out of the content hash and of the cloud
-  document: it is each device's own). `ModelService.TriggerSave()` and the `SaveNeeded` event
-  are the user's edits and set it; `TriggerDerivedSave()` and `DerivedSaveNeeded` save what the
-  app made (parse, refresh, layout refine, a correction on load, `ClearCache`) and leave it. **A
-  new save site must choose**: an app-made change saved as an edit brings the conflicts back, a
-  user's edit saved as derived can be replaced by a pull without a word. Null is "not known"
-  (saved before the mark) and counts as edited, so an old model behaves as before until its
-  first check that finds it unchanged.
-- **The mark is cleared when the model is the cloud copy**: after a push
-  (`AppCloudSyncService.MarkModelSynced`), after a pull (`ReplaceCurrentModelAsync`,
-  `LoadCloudModelCoreAsync`), and by a check that finds the hash at its baseline.
-  `IModelService.MarkSynced(stamp)` refuses when the model changed since the stamp (an edit
-  made while the push was on its way). Clearing it saves the model, which moves the content
-  stamp of the same content: the cached hashes and `lastCheckedStamp` are moved along
-  (`lastMark`), or the start-up check ran twice.
-- **The rule** (`LeaveOutWhatNobodyEdited`, after `CompareToBaseline`): edited or not known is
-  as before. Not edited and the cloud copy changed: a pull, whatever changed here (the parse
-  after it makes the same of the pulled copy), also without a baseline. Not edited and only
-  changed here: pushed only when the structure is new.
-- **The structure hash** (`CloudModelSerializer.GetStructureHash`: nodes, links and parse
-  problems with their parsed properties, sorted, nothing of the layout) is recorded at each
-  push (`CloudSyncModelState.PushedStructureHash`). Without it two devices on different code
-  pushed their parse over the other's forever (each pull is followed by a parse that changes
-  the model again), and every lazy layout was a push. Now a device pushes a parse result once;
-  pulled back and parsed again it is the structure it pushed before, and stays. So a model can
-  differ from its cloud copy and show as synced: only by what a parse or a layout made.
-  It costs as much as the content hash (80-160 ms for the demo on a server, several times that
-  in the browser), so it is kept per `IModelService.StructureStamp`, which the saves of a
-  layout the app made, of what the diagram shows (`ClearCache`) and of the edit mark leave:
-  a `TriggerDerivedSave(isLayoutOnly: true)` must really change nothing a parse gives. Not in
-  it: a line's parsed description (which lines are saved depends on what was shown), so a parse
-  that changes only that is pushed with the next edit.
-- **The mark and the content stamp move as one step** (`TriggerSave` under the model lock, as
-  `MarkSynced` compares and clears): in the server host a sync that just finished ran between
-  the two and cleared the mark of the edit (found in review). `MarkSynced` returns the stamp of
-  its own save, never the stamp read afterwards, which can be of a later change.
-- **A model with no saved copy has nothing synced here** (`ICloudCopyCheck.ForgetSyncedCopyAsync`
-  before its first parse): "Delete local only" left the baseline, and with it the new parse
-  was a local change, pushed over the cloud copy (or shown as synced, and pushed with the
-  first edit). Without the baseline the cloud copy is pulled. Only when no saved copy exists:
-  one that is there and could not be read keeps its baseline (the read can have failed for
-  now, and after a format bump the cloud copy is as unreadable, so a pull would fail forever).
-- **The first parse fills the model outside `refreshGate`** (it must not wait for a refresh of
-  the model the user just left), and a model that was only parsed now takes the cloud copy, so
-  `ReplaceCurrentModelAsync` waits for `firstParse` too (found in review: a new codespace got
-  the rest of its parse added to the pulled copy). Only for the first parse of its own model:
-  the one of a model the user left goes on, and the pull holds the sync locks while it waits.
-  Known: the pulled copy is then shown at the view the first parse was fitted to.
-- A parse bumps the stamps also when it fails on the way (it changed the model by then), or
-  the cached hashes were of the model before it.
-- **An automatic pull gives way to an edit made while the copy was on its way**
-  (`ReplaceCurrentModelAsync(…, isUsersChoice: false)` refuses, before and after writing the
-  copy; after it the model is saved again, the copy is in the file by then). The pull is
-  dropped without an error, the next check shows the conflict. The user's own "use the cloud
-  copy" replaces.
-- A cloud copy that is gone (deleted from another device) is made again from this device's
-  model, as before, now also when a parse changed the model here since (it was a conflict).
-- Not built (possible follow-ups): telling a cloud copy that changed only by another device's
-  parse from one the user edited there (it would need an edit stamp in the cloud document), and
-  a conditional push (If-Match) for two devices pushing at the same moment.
+Phase 3 of sharing a diagram (`docs/notes/MODEL-FILES.md`). It replaced the November design
+(a content hash against a saved baseline, the `HasUserEdits` mark, the "Sync Conflict" dialog):
+there is no conflict any more. The lessons of that design that still hold are kept below.
+- **A cloud model is two parts.** The snapshot is the whole `ModelDto` as before
+  (`<key>.json.gz`); its `ContentHash` is the structure hash (`CloudModelSerializer.GetStructureHash`:
+  nodes, links and parse problems with their parsed properties, sorted, nothing of the
+  layout). The user's part is the model's two texts (`ModelFiles`: rules and layout, as in
+  `.dependinator/`) in `<key>.user.json`, whose version is the blob's ETag.
+- **The snapshot goes one way.** A device that parses the model (`IModelService.IsParsedHere`:
+  a local path that is no design model; VS Code, the dev host) sends its snapshot when the
+  structure differs from what it last sent or took and from the cloud's, and never takes one:
+  its own parse is the truth of its code. A device that only shows the model (the browser
+  app) takes the snapshot when the cloud's hash is not the one it has, and sends one only for
+  a model the cloud does not have (a design model, a demo). So two parsing devices on
+  different code each send their parse once and then rest, and neither reloads.
+- **The user's part goes both ways, merged line by line**
+  (`AppCloudSyncService.SyncModelAsync`, `Merge`): three texts, the model's now, the cloud's
+  now, and what both had at the last sync, kept with the model as `CloudSyncMark` (saved in
+  `ModelDto.CloudSync`, never sent). `ModelFiles.MergedWith` keeps each side's change of a
+  thing; of two changes to the same thing the one synced last stays. The result is stored only
+  if the cloud's part is still the version merged with (If-Match on the ETag; else the answer
+  carries the cloud's part, merged and sent again, `MaxUserPartAttempts`).
+- **No mark is "never met this cloud copy"** (a new device, a model parsed anew, since the
+  mark is in the saved model, or a mark of another account: `CloudSyncMark.Account`, a hash).
+  Then a thing is as the cloud has it and what only the model has is added. So "Delete local
+  only" and a new codespace take the cloud's arrangement, as before.
+- **The model is reloaded only when the merge changed it**
+  (`IModelService.ChangeCurrentModelAsync`: the merged texts applied to the saved form,
+  `ModelFiles.ApplyTo`, loaded as the shared files are). When the model already says what the
+  merge says (the usual case: an edit made here) only the mark is set (`SetCloudSync`, a
+  layout-only derived save). Reloading for every own edit rebuilt the diagram under the user.
+- **An edit made while the cloud was asked wins the turn**: the change callback gets the
+  model as it is then, and returns null when its texts are no longer the ones merged. Nothing
+  is marked, and the next sync merges from the same mark.
+- **A change is for the model it was made for**: `ChangeCurrentModelAsync(modelPath, …)` and
+  `SetCloudSync(modelPath, …)` refuse when another model was opened meanwhile (a copy was once
+  written over the other model's saved file). A changed model keeps this device's view.
+- **`ChangeCurrentModelAsync` waits for the first parse and holds `refreshGate`**: replaced
+  mid-parse, the nodes the parse had passed looked removed and lost their layout. So nothing
+  that holds `refreshGate` may wait for the cloud sync. The parse no longer waits for a sync
+  check at start (`ICloudCopyCheck` is gone): nothing a parse makes is a conflict now.
+- **What a sync would do is known without asking more than the list** (`RefreshFlags`): the
+  list carries each model's snapshot hash and `UserPartVersion`. The model's texts and
+  structure hash are kept per `IModelService.ContentStamp` / `StructureStamp` (making them
+  costs 80-160 ms for the demo on a server, several times that in the browser; the check runs
+  every 5 s while the UI is active, and uncached it was a stop while panning).
+- **`TriggerSave()` is the user's edit, `TriggerDerivedSave()` what the app made** (parse,
+  layout refine, the mark). The cloud sync no longer needs the difference (it compares
+  texts), but the shared files do (`sharing.MarkEdited()`).
+- `ConfigService.SetAsync` is one update at a time, scoped like the browser storage it
+  writes, and its wait for the lock has a time limit: a static lock was never released once a
+  page closed during an update, and no circuit of the server host started any more (every
+  e2e test failed at "app ready").
+- **Found in review, each a way to lose or repeat work:**
+  - What the user draws (notes, zones, drawn nodes and links: `IsManual`) is not in the
+    structure hash. Counted there, a note added in the browser app came back as a new
+    snapshot from VS Code and reloaded the browser's model for its own edit.
+  - The user's part is asked for before anything is sent. A service from before the two
+    parts answers 404 (`NotFoundError`), and the sync then stops with an error: a preview of
+    the extension uses the production service, whose apps expect whole documents.
+  - A cloud copy made before the two parts has no user's part: its snapshot is read for it
+    (`ModelFiles.Of(pulled.Model)`) by every device, also one that then sends its own
+    snapshot over it. Without that a stale saved model in the browser app became the cloud's
+    rules and layout at the first sync after the update.
+  - No sync while a parse fills the model (`IModelService.IsBeingParsed`): a half-filled
+    model was sent as the snapshot, and the cloud's lines for the nodes still to come could
+    be marked as synced and then look removed here.
+  - `ChangeCurrentModelAsync` reads, changes and loads under one model lock: in the server
+    host an edit made between the read and the load was replaced without a trace.
+  - A model made from another model's saved one (`SlnxMigration`) leaves the mark behind:
+    it is of the other model's cloud copy.
+  - Beside a snapshot the cloud has, the user's part is stored before this device's
+    snapshot is sent, and the mark is set even when the snapshot then fails (a model the
+    cloud does not have starts with its snapshot: a part without one is in no list): a cloud copy with a snapshot and no user's part
+    reads as one from before the two parts, so a sync that failed between the two (the
+    other way round) had this device's own older snapshot merged as the cloud's side.
+  - A part that does not exist is never merged as an empty one (the cloud's model deleted
+    while a part was on its way): empty means "everything was removed". The sync stops
+    there and the next check sends the model anew.
+  - `IsBeingParsed` counts the first parse only of the open model: the one of a model the
+    user left can run for minutes.
+  - A model that was read has its lines by id alone (`LineDto.Ends` is not saved), so its
+    layout text had no bends. `LayoutFile.AddEndsOfReadLines` finds the ends of the bent
+    lines among the pairs the links run between.
+  - A first sync marks the model as soon as its snapshot is sent: should the user's part
+    then not get stored, the next sync reads it from that snapshot, and without the mark
+    this device's own older state won over what was edited since.
+  - `LayoutFile.DrawnIn` is the nearest container of both ends, which need not be siblings.
+- **A refresh that ends in a model just cleared for a load removed its root** (found by a
+  unit test that crashed 1 run in 20, a stack overflow in `StructureService.GetOrCreateParent`;
+  older than this work): the root has no children then, and `ClearNotUpdated` took it for a
+  stale node. It never removes the root now, and `RefreshModelAsync` leaves a model of
+  another path alone. `dotnet test` prints a crashed run as "Passed!" with fewer tests on
+  its summary line: compare the totals, or look for "aborted".
+- Deleting the cloud model removes both blobs and the model's mark. A cloud model that is
+  gone (deleted from another device) is made again from this device's model.
+- Known and left:
+  - The user's part never forgets a line for code that is gone (as the shared files, see
+    MODEL-FILES.md), and a layout line holds a whole container: two devices that each
+    arranged the same container keep the arrangement synced last.
+  - Applying a layout text to a container arranged anew drops the automatic bends of its
+    lines, which stay straight until routed again.
+  - A device that only shows a model never sends a snapshot of one the cloud has: what the
+    user draws there (nodes, notes, zones, links) travels in the layout text.
+  - An app version from before this change does not read the user's part: against a new
+    service it pushes whole documents and shows its conflict dialog against the new copies.
+    The other way round (a new app, an old service) nothing is synced. So the service and
+    every app change together, at a release; a preview's extension does not sync against
+    production until then.
+  - Not built: the branch and commit of a snapshot, and the question in VS Code when edits
+    arrive that were made on another branch.
 
 ## Touch: a long press is hover and right-click (Nov 30 2026)
 

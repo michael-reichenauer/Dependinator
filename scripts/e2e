@@ -12,6 +12,8 @@
 #                               trace each (what CI does: tracing every test doubles the
 #                               suite time, and the extra load caused flakes). A failure stays
 #                               a failure even when its re-run passes; the summary says which.
+#   ./scripts/e2e -f SyncTests  run only the tests whose full name contains the text (or a
+#                               whole dotnet test filter, such as "FullyQualifiedName~Sync&...")
 #
 # Starts Dependinator.Web itself in test mode (embedded demo model) and stops it
 # afterwards. If an app is already running at http://localhost:5000 (e.g. ./scripts/watch),
@@ -34,14 +36,16 @@ SYNC=0
 # E2E_TRACE may already be set in the environment (1, or "failed" as by CI); -t and -r set it too.
 E2E_TRACE="${E2E_TRACE:-0}"
 
-while getopts "ab:str" opt; do
+FILTER_ARGS=()
+while getopts "ab:f:str" opt; do
     case $opt in
         a) BROWSERS=("chromium" "firefox" "webkit") ;;
         b) BROWSERS=("$OPTARG") ;;
+        f) if [[ "$OPTARG" == *[~=]* ]]; then FILTER_ARGS=(--filter "$OPTARG"); else FILTER_ARGS=(--filter "FullyQualifiedName~$OPTARG"); fi ;;
         s) SYNC=1 ;;
         t) E2E_TRACE=1 ;;
         r) E2E_TRACE=failed ;;
-        *) echo "Usage: ./scripts/e2e [-a] [-b chromium|firefox|webkit] [-s] [-t|-r]"; exit 1 ;;
+        *) echo "Usage: ./scripts/e2e [-a] [-b chromium|firefox|webkit] [-f filter] [-s] [-t|-r]"; exit 1 ;;
     esac
 done
 case "$E2E_TRACE" in
@@ -247,13 +251,13 @@ for browser in "${BROWSERS[@]}"; do
     echo ""
     echo "=== Running e2e tests on $browser ==="
     if [[ "$E2E_TRACE" != "failed" ]]; then
-        run_tests "$browser" "$E2E_TRACE" || RESULT=1
+        run_tests "$browser" "$E2E_TRACE" "${FILTER_ARGS[@]}" || RESULT=1
         continue
     fi
 
     trx="e2e-$browser.trx"
     rm -f "$RESULTS_DIR/$trx"
-    run_tests "$browser" 0 --logger "trx;LogFileName=$trx" --results-directory "$RESULTS_DIR" && continue
+    run_tests "$browser" 0 "${FILTER_ARGS[@]}" --logger "trx;LogFileName=$trx" --results-directory "$RESULTS_DIR" && continue
     RESULT=1
     if [[ ! -f "$RESULTS_DIR/$trx" ]]; then
         echo "The test run produced no results (see the errors above), so nothing is re-run with tracing."

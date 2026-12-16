@@ -99,7 +99,6 @@ public class ModelServiceSharingTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<ICloudCopyCheck>(),
             sharing
         );
     }
@@ -171,7 +170,6 @@ public class ModelServiceSharingTests
         await modelService.SyncSharedFilesIfChangedAsync();
 
         Assert.Equal("From a teammate", AliasOf(Service));
-        Assert.Equal(true, modelService.HasUserEdits); // For the cloud copy
         Assert.Equal(1, writeCount); // Only the share
     }
 

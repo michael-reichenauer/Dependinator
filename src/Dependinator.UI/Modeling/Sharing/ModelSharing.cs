@@ -370,7 +370,7 @@ class ModelSharing(
 
     // Whether two forms of the model are parsed from the same: the files also carry which
     // sources a workspace model is made of and whether test projects are in it.
-    static bool IsParsedTheSame(ModelDto model1, ModelDto model2) =>
+    internal static bool IsParsedTheSame(ModelDto model1, ModelDto model2) =>
         model1.IncludeTestProjects == model2.IncludeTestProjects
         && model1
             .WorkspaceSources.Select(s => (s.Path, s.IsIncluded))

@@ -265,6 +265,57 @@ public class CloudSyncRpcServiceTests
         httpClient.Verify(c => c.DeleteAsync("model-key", It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task PullUserPartAsync_ShouldReturnError_WhenNoToken()
+    {
+        context.SetBaseUrl(BaseUrl);
+        CloudSyncRpcService sut = CreateSut();
+
+        Result<CloudUserPart> result = await sut.PullUserPartAsync("model-key");
+
+        var error = AssertError(result);
+        Assert.Contains("requires login", error.Message);
+    }
+
+    [Fact]
+    public async Task PushUserPartAsync_ShouldReturnError_WhenNoToken()
+    {
+        context.SetBaseUrl(BaseUrl);
+        CloudSyncRpcService sut = CreateSut();
+
+        Result<CloudUserPartResult> result = await sut.PushUserPartAsync("model-key", CreateUpdate());
+
+        var error = AssertError(result);
+        Assert.Contains("requires login", error.Message);
+        httpClient.Verify(
+            c =>
+                c.PushUserPartAsync(It.IsAny<string>(), It.IsAny<CloudUserPartUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never
+        );
+    }
+
+    [Fact]
+    public async Task UserPartCalls_ShouldDelegateToHttpClient_WhenLoggedIn()
+    {
+        context.SetBaseUrl(BaseUrl);
+        context.SetToken(Token);
+        CloudUserPart part = new("model-key", "v1", "rules", "layout");
+        CloudUserPartUpdate update = CreateUpdate();
+        httpClient.Setup(c => c.PullUserPartAsync("model-key", It.IsAny<CancellationToken>())).ReturnsAsync(part);
+        httpClient
+            .Setup(c => c.PushUserPartAsync("model-key", update, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CloudUserPartResult(true, part));
+        CloudSyncRpcService sut = CreateSut();
+
+        Result<CloudUserPart> pulled = await sut.PullUserPartAsync("model-key");
+        Result<CloudUserPartResult> pushed = await sut.PushUserPartAsync("model-key", update);
+
+        Assert.Equal(part, AssertOk(pulled));
+        Assert.Equal(new CloudUserPartResult(true, part), AssertOk(pushed));
+    }
+
+    static CloudUserPartUpdate CreateUpdate() => new("/repo/app.sln", "v0", "rules", "layout");
+
     static CloudModelDocument CreateDocument() =>
         new(
             ModelKey: "model-key",

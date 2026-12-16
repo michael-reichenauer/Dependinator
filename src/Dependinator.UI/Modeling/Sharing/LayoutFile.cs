@@ -52,6 +52,7 @@ static class LayoutFile
     {
         var old = LineFile.Read(previous, SubjectOf);
         var oldEnds = EndsById(old);
+        AddEndsOfReadLines(model, oldEnds);
         var names = model.Nodes.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
         var childrenOf = ChildrenOf(model.Nodes);
 
@@ -76,8 +77,8 @@ static class LayoutFile
         foreach (var node in model.Nodes)
             parentOf[node.Name] = node.ParentName;
         var bentIn = model
-            .Lines.Where(l => IsUserRouted(l) && l.Ends is not null)
-            .Select(l => DrawnIn(l.Ends!.Source, l.Ends.Target, parentOf))
+            .Lines.Where(IsUserRouted)
+            .Select(l => Ends(l, oldEnds) is { } ends ? DrawnIn(ends.Source, ends.Target, parentOf) : null)
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
 
@@ -461,14 +462,24 @@ static class LayoutFile
         return [.. ids.Select(id => lines[id])];
     }
 
-    // The container a line is drawn in: the one that holds both its ends, or the end that
+    // The container a line is drawn in: the nearest one that holds both its ends (they need
+    // not be its children: a line can run between nodes of two containers), or the end that
     // holds the other. Null when an end is not in the model.
-    static string? DrawnIn(string source, string target, IReadOnlyDictionary<string, string> parentOf) =>
-        !parentOf.TryGetValue(source, out var sourceParent) || !parentOf.TryGetValue(target, out var targetParent)
-            ? null
-        : sourceParent == target ? target
-        : targetParent == source ? source
-        : sourceParent;
+    static string? DrawnIn(string source, string target, IReadOnlyDictionary<string, string> parentOf)
+    {
+        if (!parentOf.ContainsKey(source) || !parentOf.ContainsKey(target))
+            return null;
+
+        HashSet<string> aboveSource = new(StringComparer.Ordinal);
+        for (var n = source; parentOf.ContainsKey(n) && aboveSource.Add(n); n = parentOf[n]) { }
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        for (var n = target; parentOf.ContainsKey(n) && seen.Add(n); n = parentOf[n])
+        {
+            if (aboveSource.Contains(n))
+                return n;
+        }
+        return parentOf[source];
+    }
 
     // What a line is about; null for a kind of line this version does not know.
     static LineSubject? SubjectOf(JsonObject json)
@@ -563,6 +574,86 @@ static class LayoutFile
         return line.LineId == LineId.From(source, target).Value ? (source, target, false)
             : line.LineId == LineId.FromInheritance(source, target).Value ? (source, target, true)
             : null;
+    }
+
+    // The ends of the lines the user bent in a model that was read (a saved model, a cloud
+    // copy from before the user's part was kept apart): such a line has only its id, a hash
+    // of its ends. A line runs between ancestors of a link's ends: two children of the
+    // container that holds both, or a node and its parent on the way there, so the ids of
+    // those pairs are made until every such line is found.
+    static void AddEndsOfReadLines(
+        ModelDto model,
+        Dictionary<string, (string Source, string Target, bool IsInheritance)> ends
+    )
+    {
+        var unknown = model
+            .Lines.Where(l => IsUserRouted(l) && l.Ends is null && l.Source is null && !ends.ContainsKey(l.LineId))
+            .Select(l => l.LineId)
+            .ToHashSet(StringComparer.Ordinal);
+        if (unknown.Count == 0)
+            return;
+
+        Dictionary<string, string> parentOf = new(StringComparer.Ordinal);
+        foreach (var node in model.Nodes)
+            parentOf[node.Name] = node.ParentName;
+
+        List<string> Path(string name)
+        {
+            List<string> path = [];
+            for (var n = name; n != "" && parentOf.ContainsKey(n) && path.Count < 100; n = parentOf[n])
+                path.Add(n);
+            path.Reverse(); // From the root down
+            return path;
+        }
+
+        // A line whose ends no link gives any more (the code changed since it was bent) is
+        // never found: the search of every pair (the second pass only) stops at a number of
+        // them, or each text made of a large read model took seconds.
+        const int MaxEveryPairs = 300_000;
+        int everyPairs = 0;
+        HashSet<(string, string)> tried = [];
+        void Try(string source, string target)
+        {
+            if (unknown.Count == 0 || !tried.Add((source, target)))
+                return;
+            var (id, inheritId) = (LineId.From(source, target).Value, LineId.FromInheritance(source, target).Value);
+            if (unknown.Remove(id))
+                ends[id] = (source, target, false);
+            if (unknown.Remove(inheritId))
+                ends[inheritId] = (source, target, true);
+        }
+
+        // First the lines of the default view, then (for what is left, at a cost of the depth
+        // squared per link) the lines between any two of them that a view can draw
+        foreach (bool isEveryPair in new[] { false, true })
+        {
+            foreach (var link in model.Links)
+            {
+                if (unknown.Count == 0 || everyPairs >= MaxEveryPairs)
+                    return;
+                var (source, target) = (Path(link.SourceName), Path(link.TargetName));
+                int common = 0;
+                while (common < source.Count && common < target.Count && source[common] == target[common])
+                    common++;
+                if (isEveryPair)
+                {
+                    for (int i = common; i < source.Count; i++)
+                    for (int j = common; j < target.Count; j++)
+                    {
+                        everyPairs++;
+                        Try(source[i], target[j]);
+                    }
+                    continue;
+                }
+                if (common < source.Count && common < target.Count)
+                    Try(source[common], target[common]);
+                // From the source up to the container of both, and from there down to the target
+                for (int i = source.Count - 1; i >= Math.Max(common, 1); i--)
+                    Try(source[i], source[i - 1]);
+                for (int i = Math.Max(common, 1); i < target.Count; i++)
+                    Try(target[i - 1], target[i]);
+            }
+        }
     }
 
     static Dictionary<string, (string Source, string Target, bool IsInheritance)> EndsById(FileLines old)

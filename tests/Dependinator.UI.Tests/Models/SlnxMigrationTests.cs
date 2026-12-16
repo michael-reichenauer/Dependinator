@@ -44,6 +44,18 @@ public class SlnxMigrationTests
     }
 
     // The UI runs in the browser too, where a Windows path is only text
+    // The .slnx model has its own cloud copy: with the .sln model's mark, what only that
+    // model's cloud copy had would count as removed from this one
+    [Fact]
+    public void FromSlnModel_ShouldLeaveTheSyncMarkBehind()
+    {
+        ModelDto slnModel = SlnModel() with { CloudSync = new CloudSyncMark("account", "hash", "version", "", "") };
+
+        var model = AssertModel(SlnxMigration.FromSlnModel(slnModel, "/repo/App.slnx"));
+
+        Assert.Null(model.CloudSync);
+    }
+
     [Fact]
     public void FromSlnModel_ShouldNameTheRootAfterTheFile_OfAWindowsPath()
     {

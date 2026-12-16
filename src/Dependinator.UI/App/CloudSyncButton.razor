@@ -5,14 +5,14 @@
 
 @inject IAppCloudSyncService appCloudSyncService
 @inject ISnackbar snackbar
-@inject Dependinator.UI.Modeling.Models.IModelMgr modelMgr
 @inject IApplicationEvents applicationEvents
 @inject IThemeService themeService
 @implements IDisposable
 
 @* The cloud button opens a status popover: who is signed in, how this model relates to its
-   cloud copy, and explicit actions (sign in, upload, download, resolve, sign out). The icon
-   itself only reports state; a click never does something different depending on it. *@
+   cloud copy, and explicit actions (sign in, sync now, sign out). The icon itself only reports
+   state; a click never does something different depending on it. A model and its cloud copy
+   are merged by themselves, so there is nothing for the user to resolve. *@
 <MudTooltip Text="@CloudStatusText">
     <MudMenu @ref="menu" Icon="@CurrentCloudIconInfo.Icon" IconColor="@CurrentCloudIconInfo.Color"
              Class="@(IsCloudConnecting ? "cloud-connecting" : null)" AnchorOrigin="Origin.BottomLeft"
@@ -49,26 +49,12 @@
                     <span>@ModelStatusText</span>
                 </div>
                 <div class="dep-cloud__actions">
-                    @switch (CurrentCloudSyncState)
+                    @if (CurrentCloudSyncState is CloudSyncState.HasLocalChanges or CloudSyncState.HasRemoteChanges)
                     {
-                        case CloudSyncState.HasLocalChanges:
-                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
-                                       StartIcon="@Icons.Material.Outlined.CloudUpload" OnClick="SyncUpAsync" data-testid="cloud-sync-up">
-                                Upload now
-                            </MudButton>
-                            break;
-                        case CloudSyncState.HasRemoteChanges:
-                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
-                                       StartIcon="@Icons.Material.Outlined.CloudDownload" OnClick="() => SyncDownAsync()" data-testid="cloud-sync-down">
-                                Download now
-                            </MudButton>
-                            break;
-                        case CloudSyncState.HasConflicts:
-                            <MudButton Variant="Variant.Filled" Color="Color.Error" Size="Size.Small"
-                                       StartIcon="@Icons.Material.Outlined.SyncProblem" OnClick="ResolveConflictAsync" data-testid="cloud-resolve">
-                                Resolve conflict …
-                            </MudButton>
-                            break;
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.CloudSync" OnClick="SyncNowAsync" data-testid="cloud-sync-now">
+                            Sync now
+                        </MudButton>
                     }
                     <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="LogoutAsync" data-testid="cloud-sign-out">
                         Sign out
@@ -79,34 +65,8 @@
     </MudMenu>
 </MudTooltip>
 
-<MudMessageBox @ref="syncDownBox" Title="Replace Local Cached Model" CancelText="Cancel">
-    <MessageContent>
-        <MudText>@SyncDownPrompt</MudText>
-        <MudText Typo="Typo.body2">@SyncDownPromptDetail</MudText>
-    </MessageContent>
-    <YesButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CloudDownload">
-            Replace
-        </MudButton>
-    </YesButton>
-</MudMessageBox>
-
-<MudMessageBox @ref="syncConflictBox" Title="Sync Conflict" YesText="Use Cloud" NoText="Keep Local" CancelText="Cancel">
-    <MessageContent>
-        <MudText>Both the local and the cloud copy of this model changed since the last sync.</MudText>
-        <MudText Typo="Typo.body2" Class="mt-2">Local copy: changed on this device since the last sync.</MudText>
-        <MudText Typo="Typo.body2">Cloud copy: changed @CloudChangedText.</MudText>
-        <MudText Typo="Typo.body2" Class="mt-2">
-            <b>Use Cloud</b> replaces the local copy (its layout changes are lost). <b>Keep Local</b> uploads the local
-            copy over the cloud one.
-        </MudText>
-    </MessageContent>
-</MudMessageBox>
-
 @code {
     MudMenu menu = null!;
-    MudMessageBox syncDownBox { get; set; } = null!;
-    MudMessageBox syncConflictBox { get; set; } = null!;
 
     record CloudIconInfo(string Icon, MudBlazor.Color Color);
     static readonly CloudIconInfo NotAvailable = new(Icons.Material.Outlined.CloudOff, Color.Tertiary);
@@ -114,7 +74,6 @@
     static readonly CloudIconInfo NotAuthenticated = new(Icons.Material.Outlined.CloudQueue, Color.Tertiary);
     static readonly CloudIconInfo HasLocalChanges = new(Icons.Material.Outlined.CloudUpload, Color.Info);
     static readonly CloudIconInfo HasRemoteChanges = new(Icons.Material.Outlined.CloudDownload, Color.Info);
-    static readonly CloudIconInfo HasConflicts = new(Icons.Material.Outlined.SyncProblem, Color.Error);
     static readonly CloudIconInfo IsSynced = new(Icons.Material.Filled.CloudDone, Color.Success);
 
     string MenuClass => themeService.IsDark ? "dep-dark-menu" : "dep-light-menu";
@@ -122,8 +81,6 @@
     CloudSyncState CurrentCloudSyncState => appCloudSyncService.GetCloudSyncState();
     bool IsCloudConnecting => appCloudSyncService.IsConnecting;
     CloudIconInfo CurrentCloudIconInfo => IsCloudConnecting ? Connecting : GetCloudIconInfo(CurrentCloudSyncState);
-    bool HasSyncConflicts => CurrentCloudSyncState is CloudSyncState.HasConflicts;
-    CloudSyncState previousCloudSyncState = CloudSyncState.NotAvailable;
 
     string CloudStatusText =>
         !appCloudSyncService.IsAvailable ? "Device sync unavailable"
@@ -134,31 +91,10 @@
     string ModelStatusText => CurrentCloudSyncState switch
     {
         CloudSyncState.IsSynced => "This model is in sync.",
-        CloudSyncState.HasLocalChanges => "Local changes are not in the cloud yet.",
-        CloudSyncState.HasRemoteChanges => "A newer copy is in the cloud.",
-        CloudSyncState.HasConflicts => "Both the local and the cloud copy changed.",
+        CloudSyncState.HasLocalChanges => "Changes made here are not in the cloud yet.",
+        CloudSyncState.HasRemoteChanges => "Changes from another device are in the cloud.",
         _ => "This model is not synced.",
     };
-
-    string SyncDownPrompt =>
-        HasSyncConflicts
-            ? "Download the cloud copy and overwrite the local cached model and unsynced local changes?"
-            : "Download the cloud copy and overwrite the local cached model?";
-    string SyncDownPromptDetail =>
-        HasSyncConflicts
-            ? "Both the local cached model and the cloud copy have changed since the last sync."
-            : "The current local cached layout data will be replaced.";
-
-    string CloudChangedText
-    {
-        get
-        {
-            var path = appCloudSyncService.CurrentNormalizedModelPath;
-            var cloud = appCloudSyncService.CloudModels.FirstOrDefault(cm =>
-                string.Equals(cm.NormalizedPath, path, StringComparison.OrdinalIgnoreCase));
-            return cloud is null ? "unknown" : $"{cloud.UpdatedUtc.ToLocalTime():g} ({cloud.CompressedSizeBytes / 1024} KB)";
-        }
-    }
 
     protected override void OnInitialized()
     {
@@ -184,7 +120,6 @@
         CloudSyncState.NotAuthenticated => NotAuthenticated,
         CloudSyncState.HasLocalChanges => HasLocalChanges,
         CloudSyncState.HasRemoteChanges => HasRemoteChanges,
-        CloudSyncState.HasConflicts => HasConflicts,
         CloudSyncState.IsSynced => IsSynced,
         _ => NotAvailable
     };
@@ -215,93 +150,19 @@
         snackbar.Add("Device sync is disabled.", Severity.Info);
     }
 
-    async Task SyncUpAsync()
+    async Task SyncNowAsync()
     {
         await CloseAsync();
-        if (await appCloudSyncService.SyncUpAsync() is Error error)
-        {
+        if (await appCloudSyncService.SyncNowAsync() is Error error)
             snackbar.Add(error.Message, Severity.Error);
-            return;
-        }
-
-        snackbar.Add("Uploaded this model to the cloud.", Severity.Success);
-    }
-
-    async Task ResolveConflictAsync()
-    {
-        await CloseAsync();
-        bool? selection = await syncConflictBox.ShowAsync();
-        if (selection is true)
-        {
-            await SyncDownAsync(skipConfirmation: true);
-            return;
-        }
-
-        if (selection is false)
-            await SyncUpAsync();
-    }
-
-    async Task SyncDownAsync(bool skipConfirmation = false)
-    {
-        await CloseAsync();
-        if (!skipConfirmation && await syncDownBox.ShowAsync() != true)
-            return;
-
-        if (string.IsNullOrWhiteSpace(modelMgr.ModelPath))
-        {
-            snackbar.Add("Model is not loaded.", Severity.Warning);
-            return;
-        }
-
-        Result<SyncDownOutcome> syncDownResult = await appCloudSyncService.SyncDownAsync();
-        if (syncDownResult is not SyncDownOutcome outcome)
-        {
-            snackbar.Add(syncDownResult.Error.Message, Severity.Error);
-            return;
-        }
-
-        (string message, Severity severity) = outcome switch
-        {
-            ModelInfo modelInfo => (
-                $"Loaded cloud model for {ModelPaths.BaseName(modelInfo.Path)}.",
-                Severity.Success
-            ),
-            UploadedLocalModel => ("No cloud model existed, so the local model was uploaded instead.", Severity.Info),
-        };
-        snackbar.Add(message, severity);
     }
 
     void OnUiStateChanged() => _ = InvokeAsync(HandleUiStateChangedAsync);
 
     Task HandleUiStateChangedAsync()
     {
-        CloudSyncState currentCloudSyncState = CurrentCloudSyncState;
-        if (
-            currentCloudSyncState is CloudSyncState.HasConflicts
-            && previousCloudSyncState is not CloudSyncState.HasConflicts
-        )
-        {
-            ShowSyncConflictSnackbar();
-        }
-
-        previousCloudSyncState = currentCloudSyncState;
         StateHasChanged();
         return Task.CompletedTask;
-    }
-
-    void ShowSyncConflictSnackbar()
-    {
-        snackbar.Add(
-            "Device sync conflict detected.",
-            Severity.Error,
-            options =>
-            {
-                options.Action = "Resolve";
-                options.RequireInteraction = true;
-                options.OnClick = _ => InvokeAsync(ResolveConflictAsync);
-            },
-            key: "cloud-sync-conflict"
-        );
     }
 
     void OnBackgroundSyncError(string errorMessage)
@@ -309,7 +170,7 @@
         _ = InvokeAsync(() => snackbar.Add(errorMessage, Severity.Warning));
     }
 
-    // An automatic pull replaced the model; say so, since the diagram just changed by itself.
+    // A sync changed the model; say so, since the diagram just changed by itself.
     void OnBackgroundSyncInfo(string message)
     {
         _ = InvokeAsync(() => snackbar.Add(message, Severity.Info));

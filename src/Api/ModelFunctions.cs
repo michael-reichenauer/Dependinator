@@ -154,6 +154,78 @@ public sealed class ModelFunctions
         return request.CreateResponse(HttpStatusCode.NoContent);
     }
 
+    [Function("GetModelUserPart")]
+    public async Task<HttpResponseData> GetUserPartAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "models/{modelKey}/user")] HttpRequestData request,
+        string modelKey,
+        CancellationToken cancellationToken
+    )
+    {
+        CloudUserInfo? user = await userProvider.TryGetCurrentUserAsync(request, cancellationToken);
+        if (user is null)
+            return await UnauthorizedAsync(request, cancellationToken);
+
+        CloudUserPart userPart = await cloudModelStore.GetUserPartAsync(user, modelKey, cancellationToken);
+        return await ResponseFactory.JsonAsync(request, HttpStatusCode.OK, userPart, cancellationToken);
+    }
+
+    // Answers OK also when the part was not stored because the cloud's has changed since the
+    // sender read it (CloudUserPartResult.IsStored): the answer then carries the cloud's part,
+    // which the sender merges with and sends again.
+    [Function("PutModelUserPart")]
+    public async Task<HttpResponseData> PutUserPartAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "models/{modelKey}/user")] HttpRequestData request,
+        string modelKey,
+        CancellationToken cancellationToken
+    )
+    {
+        CloudUserInfo? user = await userProvider.TryGetCurrentUserAsync(request, cancellationToken);
+        if (user is null)
+            return await UnauthorizedAsync(request, cancellationToken);
+
+        CloudUserPartUpdate? body = await request.ReadFromJsonAsync<CloudUserPartUpdate>(cancellationToken);
+        if (body?.BaseVersion is null || body.Rules is null || body.Layout is null)
+            return await ResponseFactory.ErrorAsync(
+                request,
+                HttpStatusCode.BadRequest,
+                "Request body was missing or invalid.",
+                cancellationToken
+            );
+
+        string computedModelKey;
+        try
+        {
+            computedModelKey = CloudModelPath.CreateKey(body.NormalizedPath);
+        }
+        catch (ArgumentException ex)
+        {
+            return await ResponseFactory.ErrorAsync(request, HttpStatusCode.BadRequest, ex.Message, cancellationToken);
+        }
+
+        if (!string.Equals(computedModelKey, modelKey, StringComparison.OrdinalIgnoreCase))
+            return await ResponseFactory.ErrorAsync(
+                request,
+                HttpStatusCode.BadRequest,
+                "Route model key did not match the normalized path hash.",
+                cancellationToken
+            );
+
+        try
+        {
+            CloudUserPartResult result = await cloudModelStore.PutUserPartAsync(
+                user,
+                computedModelKey,
+                body,
+                cancellationToken
+            );
+            return await ResponseFactory.JsonAsync(request, HttpStatusCode.OK, result, cancellationToken);
+        }
+        catch (CloudSyncQuotaExceededException ex)
+        {
+            return await ResponseFactory.ErrorAsync(request, HttpStatusCode.Conflict, ex.Message, cancellationToken);
+        }
+    }
+
     static Task<HttpResponseData> UnauthorizedAsync(HttpRequestData request, CancellationToken cancellationToken)
     {
         return ResponseFactory.ErrorAsync(

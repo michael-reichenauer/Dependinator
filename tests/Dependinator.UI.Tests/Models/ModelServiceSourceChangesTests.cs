@@ -36,7 +36,6 @@ public class ModelServiceSourceChangesTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<ICloudCopyCheck>(),
             Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
         );
 
