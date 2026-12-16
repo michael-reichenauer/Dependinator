@@ -79,6 +79,11 @@ interface IAppCloudSyncService
     // Takes the waiting edits on the branch that is checked out here.
     Task<Result> TakeWaitingEditsAsync();
 
+    // Checks the open model against the cloud now, in the background, and syncs what there is
+    // to sync: something outside the model and its files changed that a sync goes by (another
+    // branch was checked out, so edits that waited for it can be taken).
+    void CheckNow();
+
     // The branch and commit of the code the open model's picture is of, on a device that
     // shows a snapshot another device parsed (null: parsed here, or not known).
     ParsedFromDto? ShownSnapshotSource { get; }
@@ -885,6 +890,26 @@ class AppCloudSyncService : IAppCloudSyncService, IDisposable
     void MarkSyncStateRefreshed()
     {
         lastSyncStateRefreshUtc = utcNow();
+    }
+
+    public void CheckNow()
+    {
+        if (isDisposed)
+            return;
+        _ = CheckUnthrottledAsync();
+    }
+
+    async Task CheckUnthrottledAsync()
+    {
+        await checkLock.WaitAsync();
+        try
+        {
+            await CheckAsync(isAutoSyncThrottled: false);
+        }
+        finally
+        {
+            checkLock.Release();
+        }
     }
 
     // Debounces sync-state refreshes when canvas/UI signals change.

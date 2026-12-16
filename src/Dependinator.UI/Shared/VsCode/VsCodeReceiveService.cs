@@ -17,6 +17,7 @@ class VsCodeReceiveService : IVsCodeReceiveService
     readonly IApplicationEvents applicationEvents;
     readonly IModelService modelService;
     readonly IModelListService modelListService;
+    readonly CloudSync.IAppCloudSyncService cloudSync;
 
     bool isRefreshing;
     bool isRefreshPending;
@@ -31,9 +32,11 @@ class VsCodeReceiveService : IVsCodeReceiveService
         ICanvasService canvasService,
         IApplicationEvents applicationEvents,
         IModelService modelService,
-        IModelListService modelListService
+        IModelListService modelListService,
+        CloudSync.IAppCloudSyncService cloudSync
     )
     {
+        this.cloudSync = cloudSync;
         this.navigationService = navigationService;
         this.canvasService = canvasService;
         this.applicationEvents = applicationEvents;
@@ -60,6 +63,9 @@ class VsCodeReceiveService : IVsCodeReceiveService
                 break;
             case "ui/modelFilesChanged": // A shared diagram's files in .dependinator/ (a pull, a branch)
                 await modelService.SyncSharedFilesAsync();
+                break;
+            case "ui/repoHeadChanged": // Another branch is checked out (seen by .git/HEAD)
+                cloudSync.CheckNow();
                 break;
             case "ui/search":
                 applicationEvents.TriggerSearchRequested(); // The "Dependinator: Search Nodes" command

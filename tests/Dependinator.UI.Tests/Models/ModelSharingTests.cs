@@ -18,6 +18,7 @@ public class ModelSharingTests
     bool isInRepo = true;
     int writeCount;
     Action? whileWriting;
+    Error? writeError;
     readonly Config config = new();
     ModelDto model = Parsed();
     string openPath = Path;
@@ -45,6 +46,8 @@ public class ModelSharingTests
             .ReturnsAsync(
                 (string _, string rules, string layout) =>
                 {
+                    if (writeError is not null)
+                        return (Result)writeError;
                     repoFiles = (rules, layout);
                     writeCount++;
                     whileWriting?.Invoke();
@@ -265,6 +268,68 @@ public class ModelSharingTests
         Assert.Contains("\"alias\":\"The screens\"", repoFiles!.Value.Layout);
         Assert.Contains("App.UI.Note", repoFiles.Value.Layout);
         Assert.Empty(reloads);
+    }
+
+    // A source brings its rules into a workspace model with the first parse, before the first
+    // sync of a shared diagram on a device without a saved model: the team's rules in the
+    // files are not the model's yet, and stay
+    [Fact]
+    public async Task SyncAsync_ShouldAddTheRulesASourceBrought_ToTheRulesOfTheFiles()
+    {
+        model = model with { Rules = [new RuleDto { From = "App.Core", To = "App.UI" }] };
+        await ShareAsync();
+        sharing.Clear();
+
+        model = model with { Rules = [new RuleDto { From = "App.UI", To = "App.Core" }] };
+        sharing.MarkCarried(new([], [], false) { IsRulesAdded = true });
+        await SyncAsync(parsedClean: true);
+
+        Assert.Contains("[\"App.Core\",\"App.UI\"]", repoFiles!.Value.Rules);
+        Assert.Contains("[\"App.UI\",\"App.Core\"]", repoFiles.Value.Rules);
+        Assert.Equal(2, model.Rules.Count);
+    }
+
+    // The same error is not said again by the syncs that edits start, but it is after the
+    // user's own step in the sharing dialog, and so is another error
+    [Fact]
+    public async Task SyncAsync_ShouldReportAFailureAgain_AfterTheUsersChoice_AndWhenItIsAnotherError()
+    {
+        await ShareAsync();
+
+        writeError = new Error("The folder cannot be written.");
+        Edit(m => WithAlias(m, "App.Core", "One"));
+        await SyncAsync();
+        await sharing.SetChoiceAsync(Path, SharingChoice.Shared);
+        await SyncAsync();
+        Assert.Equal(2, errors.Count);
+
+        writeError = new Error("The disk is full.");
+        await SyncAsync();
+        Assert.Equal(3, errors.Count);
+    }
+
+    // A sync runs at every edit: a write that keeps failing is said once, and again only
+    // after a sync worked in between
+    [Fact]
+    public async Task SyncAsync_ShouldReportAFailureOnce_UntilASyncWorksAgain()
+    {
+        await ShareAsync();
+
+        writeError = new Error("The folder cannot be written.");
+        Edit(m => WithAlias(m, "App.Core", "One"));
+        await SyncAsync();
+        Edit(m => WithAlias(m, "App.Core", "Two"));
+        await SyncAsync();
+        Assert.Single(errors);
+
+        writeError = null;
+        await SyncAsync();
+        Assert.Contains("\"alias\":\"Two\"", repoFiles!.Value.Layout);
+
+        writeError = new Error("The folder cannot be written.");
+        Edit(m => WithAlias(m, "App.Core", "Three"));
+        await SyncAsync();
+        Assert.Equal(2, errors.Count);
     }
 
     // Rules that name another node after a refresh are written, with the other rules

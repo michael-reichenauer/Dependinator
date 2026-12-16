@@ -20,7 +20,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             Mock.Of<IModelService>(),
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync("ui/refresh", "");
@@ -40,7 +41,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             Mock.Of<IModelService>(),
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         Task firstCall = sut.ReceivedMessageAsync("ui/refresh", "");
@@ -64,7 +66,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             Mock.Of<IModelService>(),
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync("ui/ShowNode", "some/file.cs@42");
@@ -83,7 +86,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             Mock.Of<IModelService>(),
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync("ui/unknown", "message");
@@ -101,7 +105,8 @@ public class VsCodeReceiveServiceTests
             new Mock<ICanvasService>().Object,
             events.Object,
             Mock.Of<IModelService>(),
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync("ui/search", "");
@@ -119,7 +124,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             model.Object,
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync("ui/sourceChanged", "");
@@ -143,7 +149,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             model.Object,
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync(type, "script");
@@ -164,7 +171,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             model.Object,
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync("ui/refresh", "code,script");
@@ -190,7 +198,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             new Mock<IApplicationEvents>().Object,
             model.Object,
-            Mock.Of<IModelListService>()
+            Mock.Of<IModelListService>(),
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         Task firstCall = sut.ReceivedMessageAsync("ui/refresh", "code");
@@ -230,7 +239,8 @@ public class VsCodeReceiveServiceTests
             canvas.Object,
             events.Object,
             model.Object,
-            modelList.Object
+            modelList.Object,
+            Mock.Of<Dependinator.UI.Shared.CloudSync.IAppCloudSyncService>()
         );
 
         await sut.ReceivedMessageAsync(type, "code");

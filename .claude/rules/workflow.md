@@ -206,7 +206,9 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   for every model), and the sharing dialog lists and removes the layout file's lines about
   code that is gone; rules and the labels and bends of lines follow a renamed node too
   (`RenamedRefs`), and a source new in a workspace model brings what its shared files say
-  (`SourceLayout.Parsed`). Left: same-named notes on two branches. Decided: one line per arranged container, hidden nodes shared, rules
+  (`SourceLayout.Parsed`), with its rules, and its own diagram again on request (the source
+  root's "Take Its Own Diagram …"). Michael closed or postponed the rest of the open list
+  (Dec 16, the note's last section: do not re-propose the closed ones). Decided: one line per arranged container, hidden nodes shared, rules
   in a file of their own, no backward compatibility.
 - **AI bulk review** of all or selected open cycles, each answer still signed off by the user.
   Settle first: a cost and time estimate (cents and up to a minute per cycle, ~2 at a time), the

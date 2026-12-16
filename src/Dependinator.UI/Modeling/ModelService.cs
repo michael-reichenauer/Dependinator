@@ -63,6 +63,11 @@ interface IModelService
     // and says whether it moved now (else a parse moves it at its end)
     bool SetSourcePlace(string rootName, string? shownIn);
 
+    // Gives a source of the workspace model the diagram of its own model again, as when the
+    // source came into the model (SourceLayout): its shared files, else its model saved here.
+    // What the user arranged in the source since is replaced; rules are only added.
+    Task<Result> TakeSourceDiagramAsync(string rootName);
+
     // Source files changed since the last successful parse, as reported while automatic refresh
     // is off (VS Code); the Re-parse button shows a dot until a parse succeeds.
     // The open model is parsed from files of one of the kinds, as the VS Code extension names
@@ -607,7 +612,7 @@ class ModelService : IModelService, IDisposable
             // Code that was moved or renamed keeps what the user set on it. For a shared
             // diagram that is a change of its files, written like an edit unless the files
             // changed with the code (ModelSharing.MarkCarried).
-            var carried = RenameGuess.CarryOver(model, out var renames);
+            var carried = RenameGuess.CarryOver(model, modelStructureService, out var renames);
             modelStructureService.ClearNotUpdated(model);
             carried = carried with { IsRules = ruleRenames.Apply(model, path, renames) };
             if (!carried.IsEmpty)
@@ -891,19 +896,12 @@ class ModelService : IModelService, IDisposable
                     {
                         // The source's diagram is as its shared files say, on the code as it
                         // is now; without files, as its own model was saved here
-                        var sourceModel =
-                            files is not null
-                            && !(savedModel is not null && SourceLayout.IsRootRenamed(savedModel, rootName))
-                            && SourceLayout.Parsed(model, rootName) is { } parsed
-                            && SourceLayout.IsAbout(files, parsed)
-                                ? files.ApplyTo(parsed)
-                                : savedModel;
-                        if (sourceModel is null)
+                        if (SourceModelOf(model, rootName, savedModel, files) is not { } sourceModel)
                             continue;
-                        SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
+                        var isRules = SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
                         // For a shared workspace diagram what came along is written to its
                         // files where they say nothing about those nodes (as a carry)
-                        sharing.MarkCarried(SourceLayout.Brought(model, rootName));
+                        sharing.MarkCarried(SourceLayout.Brought(model, rootName) with { IsRulesAdded = isRules });
                     }
                     (isUpdatingItems, isNestPending) = (false, false);
                     if (isWorkspace)
@@ -980,6 +978,17 @@ class ModelService : IModelService, IDisposable
         );
         return [.. models.Where(m => m.Model is not null || m.Files is not null)];
     }
+
+    // The source's diagram is as its shared files say, on the code as it is now; without
+    // files (or when they name its nodes another way than the workspace model), as its own
+    // model was saved here
+    static ModelDto? SourceModelOf(IModel model, string rootName, ModelDto? savedModel, ModelFiles? files) =>
+        files is not null
+        && !(savedModel is not null && SourceLayout.IsRootRenamed(savedModel, rootName))
+        && SourceLayout.Parsed(model, rootName) is { } parsed
+        && SourceLayout.IsAbout(files, parsed)
+            ? files.ApplyTo(parsed)
+            : savedModel;
 
     // The .slnx sources whose .sln the workspace model has in it (a migrated solution)
     IReadOnlySet<string> SlnxSourcesWithSlnInModel(IModel model, IReadOnlyList<Parsing.ParsedSource> sources) =>
@@ -1143,6 +1152,55 @@ class ModelService : IModelService, IDisposable
         applicationEvents.TriggerUIStateChanged();
         TriggerSave();
         return isMoved;
+    }
+
+    public async Task<Result> TakeSourceDiagramAsync(string rootName)
+    {
+        var path = modelMgr.ModelPath;
+        Result result = new Error("Another model was opened.");
+        await InRefreshGateAsync(path, async () =>
+        {
+            var sourcePath = modelMgr.WithModel(m =>
+                IsSourceRoot(m, rootName)
+                    ? SourceChoicesOf(m)
+                        .FirstOrDefault(c =>
+                            m.WorkspaceSources.Any(s => s.RootName == rootName && IsSameKey(s.Path, c.Key))
+                        )
+                        ?.Path
+                    : null
+            );
+            if (sourcePath is null)
+            {
+                result = new Error("The source is no longer in this model.");
+                return;
+            }
+
+            var read = await ReadSourceModelsAsync(
+                [new Parsing.ParsedSource(sourcePath, rootName)],
+                new HashSet<string>(),
+                withFiles: true
+            );
+            using (var model = modelMgr.UseModel())
+            {
+                var (_, savedModel, files) = read.FirstOrDefault();
+                if (SourceModelOf(model, rootName, savedModel, files) is not { } sourceModel)
+                {
+                    result = new Error(
+                        "This source has no diagram of its own yet: neither shared in the repo nor opened here."
+                    );
+                    return;
+                }
+                SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
+                PassThroughService.UpdatePassThroughFlags(model);
+            }
+
+            applicationEvents.TriggerModelChanged();
+            applicationEvents.TriggerUIStateChanged();
+            CheckLineVisibility();
+            TriggerSave();
+            result = Result.Ok;
+        });
+        return result;
     }
 
     // Nests the sources (under the model lock), or leaves it to the parse that is putting in its

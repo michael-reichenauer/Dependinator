@@ -135,6 +135,17 @@ public class WholeWorkspaceModelTests(ITestOutputHelper output) : E2ETestBase(ou
         await Expect(App.Node("shop")).ToBeVisibleAsync(new() { Timeout = 60_000 });
         await Expect(App.Node("main.bicep")).ToBeVisibleAsync();
 
+        // The shop's root also offers its own diagram again, after a question; the shop was
+        // never opened on its own, so there is none to take
+        await App.SelectNodeByFullNameAsync("shop");
+        ILocator takeDiagram = await App.OpenNodeMenuItemAsync("node-menu-take-source-diagram");
+        ILocator take = Page.GetByRole(AriaRole.Button, new() { Name = "Take It" });
+        await App.ClickUntilVisibleAsync(takeDiagram, take);
+        ILocator ok = Page.GetByRole(AriaRole.Button, new() { Name = "OK", Exact = true });
+        await App.ClickUntilVisibleAsync(take, ok);
+        await Expect(Page.GetByRole(AriaRole.Dialog)).ToContainTextAsync("no diagram of its own");
+        await App.ClickUntilGoneAsync(ok);
+
         // Show Inside the deployment, from the shop's node menu: the view goes to the shop there
         // (it stays selected, so it gets no go to brackets)
         await App.SelectNodeByFullNameAsync("shop");

@@ -375,15 +375,33 @@ class Model : IModel
             )),
         ];
         rules.Clear();
-        rules.AddRange(
-            modelDto
+        rules.AddRange(RulesOf(modelDto));
+        dismissedRules.Clear();
+        dismissedRules.AddRange(DismissedRulesOf(modelDto));
+        allowedViolations.Clear();
+        allowedViolations.AddRange(AllowedViolationsOf(modelDto));
+        RulesVersion++;
+        acceptedCycles.Clear();
+        acceptedCycles.AddRange(AcceptedCyclesOf(modelDto));
+        AcceptedCyclesVersion++;
+        SetParseProblems([
+            .. modelDto.ParseProblems.Select(p => new ParseProblem(p.Message, p.ErrorCount, p.NodeName, p.Source)),
+        ]);
+        // Nodes and links will be set by model service in separate worker thread
+    }
+
+    // The rules and what goes with them as a saved model has them (also read by SourceLayout)
+    internal static IReadOnlyList<ArchitectureRule> RulesOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .Rules.Select(r => new ArchitectureRule(r.From, r.To, r.Reason ?? ""))
                 .Concat(modelDto.KindRules.Select(ToRule).OfType<ArchitectureRule>())
-                .Distinct()
-        );
-        dismissedRules.Clear();
-        dismissedRules.AddRange(
-            modelDto
+                .Distinct(),
+        ];
+
+    internal static IReadOnlyList<DismissedRule> DismissedRulesOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .DismissedRules.Select(r => DismissedRule.Of(new ArchitectureRule(r.From, r.To), r.Reason ?? ""))
                 .Concat(
                     modelDto
@@ -392,11 +410,12 @@ class Model : IModel
                         )
                         .OfType<DismissedRule>()
                 )
-                .Distinct()
-        );
-        allowedViolations.Clear();
-        allowedViolations.AddRange(
-            modelDto
+                .Distinct(),
+        ];
+
+    internal static IReadOnlyList<AllowedViolation> AllowedViolationsOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .AllowedViolations.Select(a => new AllowedViolation(
                     a.From,
                     a.To,
@@ -406,21 +425,15 @@ class Model : IModel
                     a.IsToFix
                 ))
                 .Concat(modelDto.KindAllowedViolations.Select(ToAllowed).OfType<AllowedViolation>())
-                .DistinctBy(a => (a.RuleKind, a.FromName, a.ToName, a.LayersKey, a.SourceName, a.TargetName))
-        );
-        RulesVersion++;
-        acceptedCycles.Clear();
-        acceptedCycles.AddRange(
-            modelDto
+                .DistinctBy(a => (a.RuleKind, a.FromName, a.ToName, a.LayersKey, a.SourceName, a.TargetName)),
+        ];
+
+    internal static IReadOnlyList<AcceptedCycle> AcceptedCyclesOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .AcceptedCycles.Select(a => new AcceptedCycle(a.Container, a.Members, a.Reason ?? "", a.IsToFix))
-                .Distinct()
-        );
-        AcceptedCyclesVersion++;
-        SetParseProblems([
-            .. modelDto.ParseProblems.Select(p => new ParseProblem(p.Message, p.ErrorCount, p.NodeName, p.Source)),
-        ]);
-        // Nodes and links will be set by model service in separate worker thread
-    }
+                .Distinct(),
+        ];
 
     // A rule of another kind than "must not use" (ModelDto.KindRules); null for a kind this version
     // does not know (skipped, like an older version skips them all). Layers without their list are
