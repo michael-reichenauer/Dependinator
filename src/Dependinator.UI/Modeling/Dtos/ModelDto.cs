@@ -56,15 +56,25 @@ record ModelDto
     // out (see WorkspaceSource). Defaulted (no FormatVersion bump).
     public IReadOnlyList<WorkspaceSourceDto> WorkspaceSources { get; init; } = [];
 
-    // Whether the user has edited the model since it was last synced with its cloud copy
-    // (Model.HasUserEdits); null in a model saved before Nov 2026: not known. It is this
-    // device's own (left out of the cloud copy and of the content hash), and left out when
-    // null so that the hash of a model saved before stays what it was.
-    [System.Text.Json.Serialization.JsonIgnore(
-        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-    )]
-    public bool? HasUserEdits { get; init; }
+    // What this model and its cloud copy had in common at their last sync (see CloudSyncMark);
+    // null for a model that was never synced. It is this device's own: left out of the cloud
+    // copy.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CloudSyncMark? CloudSync { get; init; }
 }
+
+// What a model on this device and its copy in the cloud had in common when they were last
+// synced (AppCloudSyncService). Kept in the saved model, so the two are never out of step: a
+// model that is parsed anew (nothing saved here, or a saved model that could not be read) has
+// no mark, and takes what the cloud has instead of sending its own emptiness as a change.
+// Account: whose cloud it was (a mark of another account's cloud is no mark).
+// SnapshotHash: the hash of the cloud's snapshot (the parsed model) that this model was last
+// sent as or taken from.
+// UserPartVersion, Rules, Layout: the user's part as it was in the cloud then, which the next
+// sync merges from: what the model says differently since is this device's change, and what
+// the cloud says differently is another device's.
+[Serializable]
+record CloudSyncMark(string Account, string SnapshotHash, string UserPartVersion, string Rules, string Layout);
 
 // A source of a workspace model and whether it is in the model (see Models.WorkspaceSource).
 [Serializable]

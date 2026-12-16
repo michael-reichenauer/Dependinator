@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Dependinator.UI.Modeling.Dtos;
-using Dependinator.UI.Shared.Types;
+using Dependinator.UI.Modeling.Sharing;
 using Shared;
 
 namespace Dependinator.UI.Shared.CloudSync;
@@ -12,12 +12,13 @@ static class CloudModelSerializer
 {
     static readonly JsonSerializerOptions serializerOptions = new() { PropertyNameCaseInsensitive = true };
 
-    // Builds a stable cloud document: normalized key/path, content hash, timestamp, and compressed body.
+    // Builds the cloud document of a model's snapshot: normalized key/path, the hash of what
+    // the model is made of, timestamp, and compressed body.
     public static CloudModelDocument CreateDocument(string modelPath, ModelDto modelDto)
     {
         string normalizedPath = CloudModelPath.Normalize(modelPath);
-        // Whether the user edited the model since its last sync is each device's own
-        modelDto = modelDto with { HasUserEdits = null };
+        // What was synced with the cloud is each device's own
+        modelDto = modelDto with { CloudSync = null };
         byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(modelDto, serializerOptions);
         byte[] compressedBytes = Compress(jsonBytes);
 
@@ -25,36 +26,22 @@ static class CloudModelSerializer
             CloudModelPath.CreateKey(normalizedPath),
             normalizedPath,
             DateTimeOffset.UtcNow,
-            GetContentHash(modelDto),
+            GetStructureHash(modelDto),
             compressedBytes.LongLength,
             Convert.ToBase64String(compressedBytes)
         );
     }
 
-    // Computes SHA-256 hash over the serialized model DTO, excluding what is each device's own:
-    // the view-state fields (Zoom, Offset, ViewRect), so that panning/zooming does not trigger
-    // sync conflicts, and the mark of the user's edits since the last sync.
-    public static string GetContentHash(ModelDto modelDto)
-    {
-        byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(StripViewState(modelDto), serializerOptions);
-        return Convert.ToHexString(SHA256.HashData(jsonBytes)).ToLowerInvariant();
-    }
-
-    // Zeroes out view-state fields so they don't influence the content hash.
-    static ModelDto StripViewState(ModelDto modelDto) =>
-        modelDto with
-        {
-            Zoom = 0,
-            Offset = Pos.None,
-            ViewRect = Rect.None,
-            HasUserEdits = null,
-        };
+    public static CloudUserPartUpdate CreateUserPartUpdate(string modelPath, string baseVersion, ModelFiles files) =>
+        new(CloudModelPath.Normalize(modelPath), baseVersion, files.Rules, files.Layout);
 
     // A hash of what the model is made of, as a parse gives it: the nodes and links with their
     // parsed properties, in a fixed order, without anything of the layout. Two models of the
     // same source have the same structure hash whatever was laid out, shown or loaded in which
     // order, so it tells a new parse result from a model that only looks different. A line's
     // parsed description is not in it: which lines are saved depends on what was shown.
+    // It is the hash of a model's snapshot in the cloud: a device sends the snapshot again only
+    // when a parse made something else of the model.
     public static string GetStructureHash(ModelDto modelDto)
     {
         StringComparer ordinal = StringComparer.Ordinal;
@@ -106,18 +93,14 @@ static class CloudModelSerializer
         }
     }
 
-    // Reads a pulled document with the cloud's own hash of it (PulledModel), or the hash made here
-    // for a document stored without one.
+    // Reads a pulled document with the cloud's own hash of it (PulledModel).
     public static Result<PulledModel> ReadPulledModel(CloudModelDocument document)
     {
         Result<ModelDto> modelResult = ReadModel(document);
         if (modelResult is not ModelDto modelDto)
             return modelResult.Error;
 
-        string contentHash = string.IsNullOrWhiteSpace(document.ContentHash)
-            ? GetContentHash(modelDto)
-            : document.ContentHash;
-        return new PulledModel(modelDto, contentHash);
+        return new PulledModel(modelDto with { CloudSync = null }, document.ContentHash ?? "");
     }
 
     // Compresses JSON bytes with GZip (smallest size mode).

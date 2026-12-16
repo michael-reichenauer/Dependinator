@@ -19,6 +19,18 @@ interface ICloudSyncHttpClient
 
     // Deletes a remote model; a missing model (API 404) counts as already deleted.
     Task<Result> DeleteAsync(string modelKey, CancellationToken ct = default);
+
+    // The user's part of a remote model (rules and layout); one without a version when the
+    // model has none.
+    Task<Result<CloudUserPart>> PullUserPartAsync(string modelKey, CancellationToken ct = default);
+
+    // Sends a new user's part, which is stored when the cloud's is still the update's base
+    // version; else the answer carries the cloud's part to merge with.
+    Task<Result<CloudUserPartResult>> PushUserPartAsync(
+        string modelKey,
+        CloudUserPartUpdate update,
+        CancellationToken ct = default
+    );
 }
 
 [Transient]
@@ -87,6 +99,20 @@ sealed class CloudSyncHttpClient : ICloudSyncHttpClient
         {
             return new Error(ex);
         }
+    }
+
+    public async Task<Result<CloudUserPart>> PullUserPartAsync(string modelKey, CancellationToken ct = default)
+    {
+        return await SendAsync<CloudUserPart>(HttpMethod.Get, $"/api/models/{modelKey}/user", ct: ct);
+    }
+
+    public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
+        string modelKey,
+        CloudUserPartUpdate update,
+        CancellationToken ct = default
+    )
+    {
+        return await SendAsync<CloudUserPartResult>(HttpMethod.Put, $"/api/models/{modelKey}/user", update, ct: ct);
     }
 
     // Generic JSON helper for API calls with the host-provided Bearer token.
