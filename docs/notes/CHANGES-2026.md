@@ -792,7 +792,8 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   removes them on request.
 - **A workspace model takes its sources' shared diagrams (Dec 16).** A source that is new
   in the model of the whole workspace looks as its shared files in `.dependinator/` say,
-  also where its own model was never opened.
+  also where its own model was never opened, and brings the rules about its own code. A
+  source root's menu has "Take Its Own Diagram …" to take them again later.
 - **Branches in cloud sync (Dec 16).** The cloud copy names the branch and commit it was
   parsed from, and the browser app's sync menu says which code its picture is of. Edits made
   of another branch than the one checked out are not written into a shared diagram's files

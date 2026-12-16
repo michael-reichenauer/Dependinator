@@ -762,6 +762,110 @@ public class ModelServiceWorkspaceModelTests
         persistenceService.Verify(p => p.ReadAsync(Solution), Times.Never);
     }
 
+    // The rules of the solution's own model are rules of its code in the workspace model too,
+    // but for the ones that name what is not in the solution (the workspace's own Externals)
+    [Fact]
+    public async Task LoadAsync_ShouldBringTheRulesOfASourcesOwnModel()
+    {
+        persistenceService
+            .Setup(p => p.ReadAsync(Solution))
+            .ReturnsAsync(
+                SolutionModel("App*sln") with
+                {
+                    Rules =
+                    [
+                        new RuleDto
+                        {
+                            From = "Core",
+                            To = "Core.Type",
+                            Reason = "Why",
+                        },
+                        new RuleDto { From = "Core", To = "fs" },
+                    ],
+                    KindRules =
+                    [
+                        new RuleDto
+                        {
+                            From = "Core",
+                            To = "Core",
+                            Kind = (int)RuleKind.NoCycles,
+                        },
+                    ],
+                    AcceptedCycles =
+                    [
+                        new AcceptedCycleDto
+                        {
+                            Container = "App*sln",
+                            Members = ["Core"],
+                            Reason = "Fine",
+                        },
+                    ],
+                }
+            );
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal(
+                [new ArchitectureRule("Core", "Core.Type"), ArchitectureRule.ForNode(RuleKind.NoCycles, "Core")],
+                m.Rules
+            );
+            Assert.Equal("Why", m.Rules[0].Reason);
+            Assert.Equal("Fine", Assert.Single(m.AcceptedCycles).Reason);
+        });
+        sharing.Verify(s => s.MarkCarried(It.Is<RenameGuess.Carried>(c => c.IsRules)));
+    }
+
+    // Later changes of a source's own diagram come only when the user asks for them
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldArrangeTheSourceAsItsOwnModel_AndAddItsRules()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+        modelMgr.WithModel(m => m.AddRule(new ArchitectureRule("web", "Core")));
+        persistenceService
+            .Setup(p => p.ReadAsync(Solution))
+            .ReturnsAsync(SolutionModel("App*sln") with { Rules = [new RuleDto { From = "Core", To = "Core.Type" }] });
+        sharing.Invocations.Clear();
+
+        AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
+
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal("The core", m.Nodes[NodeId.FromName("Core")].Alias);
+            Assert.Equal(new Rect(20, 20, 100, 100), m.Nodes[NodeId.FromName("Core")].Boundary);
+            // The workspace model's own rules stay
+            Assert.Equal([new ArchitectureRule("web", "Core"), new ArchitectureRule("Core", "Core.Type")], m.Rules);
+        });
+        // It is the user's edit: saved, and written to the files of a shared workspace diagram
+        sharing.Verify(s => s.MarkEdited());
+    }
+
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldTakeTheSourcesSharedFiles_BeforeItsSavedModel()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+
+        AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
+
+        Assert.Equal("The core", modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
+    }
+
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldReturnError_WhenTheSourceHasNoDiagramOfItsOwn()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        AssertError(await modelService.TakeSourceDiagramAsync("App*sln"));
+        AssertError(await modelService.TakeSourceDiagramAsync("Core"));
+    }
+
     // A line the user routed in the solution's own model keeps its points
     [Fact]
     public async Task LoadAsync_ShouldBringTheRoutedLinesOfASourcesOwnModel()

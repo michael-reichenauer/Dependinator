@@ -165,23 +165,11 @@ What to know:
 - Not tried in VS Code (a cloud session cannot run it): the watcher message, a branch switch,
   a merge.
 
-Left open:
-
-- **A note or a drawn node with the same name on two branches** is one node after a merge (the
-  last line wins). Their names are what the user sees and types (a note's id, a node's name),
-  so a random part does not fit them; only zones got one.
-- A change of the files that arrives in the middle of a drag reloads the model under it.
-- Lines whose automatic bends were dropped when a container was arranged anew stay straight
-  until they are routed again (`LineRoutes`).
-- (Done Dec 16, see "The workspace model and its sources' files" below.) The workspace
-  model has its own files (`workspace.*`) and did not read its sources' files.
-- A failed read or write is reported at every try (a language server that is down, at every edit).
-- An edit in the first moment after a shared model is opened, before its files were read for
-  the first time, is replaced by the files.
+Left open: see "What is left, and what Michael decided about it" at the end.
 
 ## Next
 
-Phases 1 to 4 are built. Left open is listed per phase.
+Phases 1 to 4 are built. What is left is listed at the end.
 
 ## The cloud copy (phase 3, part 1, Dec 16 2026)
 
@@ -233,9 +221,15 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   edits as they come: it is one diagram for all branches of the device.
 - The app does not switch the branch itself, and it does not remember across a restart that
   edits were taken here (the sync mark does, once the sync that took them is through).
-- Not tried on real devices from a cloud session. Left open: a branch switch that changes
-  neither code nor diagram is noticed only at the next sync; a part stored by an app from
-  before the stamp has no branch and is taken without a question.
+- **A branch switch is noticed at once in VS Code** (Dec 16): the extension watches
+  `.git/HEAD` of each workspace folder and of each repo root above one (`extension.ts`,
+  `watchHead`) and sends `ui/repoHeadChanged`, on which the app checks the cloud again
+  without the automatic sync's pause (`IAppCloudSyncService.CheckNow`), so edits that wait
+  for a branch are offered or taken when it is checked out. Before, a switch that changed
+  neither code nor diagram was noticed only at the next sync. A worktree's `HEAD` is
+  outside its folder and is not watched. Not tried in VS Code from a cloud session.
+- Not tried on real devices from a cloud session. A part stored by an app from before the
+  stamp has no branch and is taken without a question.
 
 ## Moved and renamed code, and lines about code that is gone (phase 4, Dec 16 2026)
 
@@ -305,8 +299,13 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   guess); a carry write never drops lines about missing code, whatever the parse was (a
   guess is not the user's edit); the names stay marked until the write succeeded, and a
   second carry adds to them. What the user set on a new node while the parse was drawn is
-  not replaced. A container with a note, zone or drawn node in it is not followed: the
-  refresh keeps it for the drawn node, so it is not gone (left open).
+  not replaced.
+- **A container with a note, zone or drawn node in it is followed too** (Dec 16). The
+  refresh keeps such a container for the drawn node, so it did not count as gone.
+  `RenameGuess.Gone` now ignores drawn children, and after the carry the drawn children of
+  each matched old node are moved to the new one (`IStructureService.MoveNode`). They are named in
+  `Carried.Drawn`: the shared files say their old container, so the carried write takes
+  them from the model.
 - Review finding not acted on: "Remove These Lines" drops a container's line when all its
   places are of missing nodes. That only resets an arrangement if the model's children had
   places the file did not, and then model and file were not in line before either.
@@ -320,15 +319,26 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   what the files say: they are applied to the source as the workspace model just parsed it
   (`SourceLayout.Parsed`), so it also works where the source's own model was never opened,
   and for code that is newer than a saved model. Without files the saved model is taken as
-  before. The source's rules are not taken (as before). The files are not taken: when the
+  before. The files are not taken: when the
   user kept that source's diagram personal, or has not decided and has a saved model of it
   (opening that model asks first); for a solution migrated to `.slnx` inside the workspace
   model (its projects keep what the user set there); and when the workspace model has
   files of its own the user has not decided about (`HasUndecidedFilesAsync`: on a fresh
   clone those are the diagram, and what the sources brought would count as an own diagram
   to ask about).
-- Only when the source is new in the workspace model, like the saved model: later changes
-  of the source's files do not flow into the workspace model, which is a diagram of its own.
+- **The source's rules come along too** (Dec 16, `SourceLayout.ApplyRules`): rules,
+  dismissed rules, allowed dependencies and accepted cycles whose nodes are all inside the
+  source's root. A rule about an external is not taken (Externals is the workspace
+  model's own), and what the workspace model already says about the same nodes stays (a
+  rule it has or has dismissed, a decision about the same cycle). Rules are only added.
+- By itself only when the source is new in the workspace model: later changes of the
+  source's files do not flow into the workspace model, which is a diagram of its own
+  (following them would replace what the user arranged there). **On request they do**:
+  a source root's node menu has "Take Its Own Diagram …" beside "Show Inside"
+  (`IModelService.TakeSourceDiagramAsync`, after a question, no undo). It does what a new
+  source does, also for a migrated `.slnx`, and counts as the user's edit (saved, written
+  to a shared workspace diagram's files). The source's files are read by the same rule
+  (`ReadSharedAsync`: not when its diagram is personal, or undecided with a saved model).
 - Names are the source's own: a root the workspace renamed on a name clash
   (`WorkspaceItems.Renamed`) takes its saved model, which maps the names
   (`SourceLayout.IsRootRenamed`, and `IsAbout` for files that name no node of the source).
@@ -339,3 +349,35 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   Before, the next sync applied the files and the brought layout was gone again. Also at
   the first sync of a diagram the user shares (`isFirstOfShared`: the first parse on a
   device whose saved model is gone comes before it).
+
+## What is left, and what Michael decided about it (Dec 16 2026)
+
+Michael went through the open list on Dec 16.
+
+**Not real problems, closed: do not propose them again.**
+
+- A note or a drawn node with the same name on two branches is one node after a merge (the
+  last line wins; only zones have a random part in their name).
+- A change of the files that arrives in the middle of a drag reloads the model under it.
+- An edit in the first moment after a shared model is opened, before its files were read
+  for the first time, is replaced by the files.
+- Lines whose automatic bends were dropped when a container was arranged anew stay straight
+  until they are routed again (`LineRoutes`).
+- A cloud part stored by an app from before the branch stamp is taken without a question.
+- The name guess on a branch switch of a diagram that is not shared.
+- A rule's rename that waits for a parse without errors is lost on a restart
+  (`RenamedRefs.Renames` is in memory only).
+
+**Postponed, maybe later.**
+
+- Two models whose files get the same name in `.dependinator/`.
+- A project moved to another solution is not followed by the rename guess.
+
+**Done on Dec 16** (each described in its section above): a failed read or write of the
+files is reported once per model until a sync works again (`ModelSharing.Report`,
+`failingPath`), not at every try; a branch switch is noticed at once in VS Code; a renamed
+container with a note or zone in it is followed; a source brings its rules into the
+workspace model, and its own diagram again on request.
+
+Still open, small: "Remove These Lines" can drop a container's line when all its places
+are of missing nodes; a worktree's branch switch is not watched.

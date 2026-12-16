@@ -131,7 +131,9 @@ side. The design with its alternatives is https://claude.ai/artifact/6f9JbUbR7w2
   project another source shows is left alone. A source model with an older layout version gets
   its automatic layouts redone, as when it is opened. An `.slnx` with no model of its own brings
   the model of the `.sln` it was migrated from (`SlnxMigration`), and takes over the `.sln`'s
-  include choice once the `.sln` is gone.
+  include choice once the `.sln` is gone. Since Dec 16 the rules about the source's own code come
+  along too, and the root's node menu takes the source's diagram again on request ("Take Its
+  Own Diagram …", `docs/notes/MODEL-FILES.md`).
 - **The user's place for a source.** `WorkspaceSource.ShownIn` (saved, null for Automatic, ""
   for the top, else a node's name; carried through `SourceChoice.ShownIn` by the dialog) goes
   before the folders in `SourceNesting.Parents` while its node is a holder of another source
