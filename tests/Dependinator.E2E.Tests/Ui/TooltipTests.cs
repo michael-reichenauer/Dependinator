@@ -109,17 +109,19 @@ public class TooltipTests(ITestOutputHelper output) : E2ETestBase(output)
     {
         await App.GotoMainPageAsync();
 
-        // Demo.Core.CloudSync is used from other assemblies (Demo.Lsp, Demo.Web and Demo.UI), so
-        // it has a stub into it: the line between its container's edge and itself, drawn short.
+        // Demo.Core.CloudSync uses types of another assembly (Shared), so it has a stub out of it:
+        // the line between itself and its container's edge, drawn short. Not its incoming stub:
+        // a selected stub's lines end at its anchor and lie over it, and the three into
+        // CloudSync cover that stub from end to end (the one line out leaves most of this one).
         await App.NavigateToNodeWithoutSelectingAsync("Demo.Core.CloudSync");
-        ILocator stub = App.Line("Demo.Core", "Demo.Core.CloudSync");
+        ILocator stub = App.Line("Demo.Core.CloudSync", "Demo.Core");
         await Expect(stub.Locator("xpath=..").Locator("circle.line-stub-ring")).ToHaveCountAsync(1);
 
         await App.HoverLineAsync(stub);
         await Expect(Card).ToBeVisibleAsync();
-        await Expect(Card).ToContainTextAsync("outside Core→CloudSync");
-        await Expect(Card).ToContainTextAsync("Used by");
-        await Expect(Card).ToContainTextAsync("Demo.UI (dll)");
+        await Expect(Card).ToContainTextAsync("CloudSync→outside Core");
+        await Expect(Card).ToContainTextAsync("Uses in Shared");
+        await Expect(Card).ToContainTextAsync("CloudModelDocument");
         await Expect(App.CousinLines).ToHaveCountAsync(0);
 
         // The chip does what a click on the stub does: its lines are drawn.

@@ -45,8 +45,9 @@ public class LineToolbarTests(ITestOutputHelper output) : E2ETestBase(output)
         await App.SelectLineAsync(line);
         await Expect(App.LineEndTargetTag).ToHaveCountAsync(0);
 
-        // Zoom in at the source end until the target end is out of view.
-        (float x, float y) = await App.WaitForStableLinePointAsync(line, 0.1f);
+        // Zoom in at the source end until the target end is out of view. Right at the end: the
+        // toolbar lies over the line a little further along, and a wheel on it does not zoom.
+        (float x, float y) = await App.WaitForStableLinePointAsync(line, 0.02f);
         await Page.Mouse.MoveAsync(x, y);
         for (int i = 0; i < 14; i++)
         {
