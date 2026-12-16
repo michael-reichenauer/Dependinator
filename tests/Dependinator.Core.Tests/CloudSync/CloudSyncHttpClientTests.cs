@@ -121,6 +121,46 @@ public class CloudSyncHttpClientTests
         Assert.True(result is NotFoundError);
     }
 
+    [Fact]
+    public async Task PullUserPartAsync_ShouldGetTheUserPart_OfTheModelKey()
+    {
+        RecordingHandler handler = new(
+            OkJson("{\"ModelKey\":\"model-key\",\"Version\":\"v1\",\"Rules\":\"rules\",\"Layout\":\"layout\"}")
+        );
+        CloudSyncHttpClient sut = CreateClient(handler);
+
+        Result<CloudUserPart> result = await sut.PullUserPartAsync("model-key");
+
+        CloudUserPart part = AssertOk(result);
+        Assert.Equal(new CloudUserPart("model-key", "v1", "rules", "layout"), part);
+        Assert.Equal(HttpMethod.Get, handler.Request!.Method);
+        Assert.EndsWith("/api/models/model-key/user", handler.Request.RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task PushUserPartAsync_ShouldPutTheUpdate_AndReturnTheCloudsPartWhenNotStored()
+    {
+        RecordingHandler handler = new(
+            OkJson(
+                "{\"IsStored\":false,\"Current\":{\"ModelKey\":\"model-key\",\"Version\":\"v2\",\"Rules\":\"theirs\",\"Layout\":\"\"}}"
+            )
+        );
+        CloudSyncHttpClient sut = CreateClient(handler);
+
+        Result<CloudUserPartResult> result = await sut.PushUserPartAsync(
+            "model-key",
+            new CloudUserPartUpdate("/m.model", "v1", "ours", "")
+        );
+
+        CloudUserPartResult stored = AssertOk(result);
+        Assert.False(stored.IsStored);
+        Assert.Equal("v2", stored.Current.Version);
+        Assert.Equal("theirs", stored.Current.Rules);
+        Assert.Equal(HttpMethod.Put, handler.Request!.Method);
+        Assert.EndsWith("/api/models/model-key/user", handler.Request.RequestUri!.ToString());
+        Assert.Contains("\"BaseVersion\":\"v1\"", handler.Body);
+    }
+
     static CloudSyncHttpClient CreateClient(
         RecordingHandler handler,
         string? token = "token",
@@ -147,11 +187,14 @@ public class CloudSyncHttpClientTests
     sealed class RecordingHandler(HttpResponseMessage response) : HttpMessageHandler
     {
         public HttpRequestMessage? Request { get; private set; }
+        public string Body { get; private set; } = "";
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Request = request;
-            return Task.FromResult(response);
+            if (request.Content is not null)
+                Body = await request.Content.ReadAsStringAsync(ct);
+            return response;
         }
     }
 }
