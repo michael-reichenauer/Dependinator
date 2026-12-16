@@ -198,7 +198,11 @@ open menu overlay swallows them).
   `Demo.UI.Main→Demo.UI.Diagrams (1)` (stays 1 px).
 - `Demo.Core.CloudSync` has a stub on each side (used from Demo.Lsp, Demo.Web and Demo.UI; uses
   types of `Shared`), and its line back to `Utils` runs under its incoming stub. `Demo.Core.Parsing`
-  has only the incoming one.
+  has only the incoming one. A selected stub's lines lie over it: the three into CloudSync cover
+  its incoming stub from end to end (Utils is level with it on the left since the Dec 16
+  regeneration), so the test that rests on a selected stub uses the outgoing one (one line).
+- `Demo.UI (dll)→Shared (dll)` has a bend, and the selected line's toolbar lies over its first
+  tenth: a wheel there does not zoom, so the line end tag test zooms right at the source end.
 - Framed by a go to, `Demo.Core.Utils`'s incoming stub draws 9 lines, one per other assembly
   (`Demo.UI (dll)→Demo.Core.Utils (553)`): they are all out of view (one line per far container).
 - Cycles are picked by name, never `.First`: the `Result ↔ Result<T>` pair is the accept case in

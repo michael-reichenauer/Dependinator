@@ -144,6 +144,31 @@ async function waitForQuiet(page, timeoutMs = 300000) {
     }
 }
 
+// Moves the cursor to a spot near the bottom edge that lies on no node and no line, so that no
+// hover card shows while the view is held (which spots are free changes with the layout).
+async function parkCursor(page) {
+    const spot = await page.evaluate(
+        ({ width, height }) => {
+            const isFree = (x, y) => {
+                const el = document.elementFromPoint(x, y);
+                if (!el?.closest("#svgcanvas") || el.closest("g.line")) return false;
+                // An open container that is large on screen shows no hover card.
+                const node = el.closest("[data-name]");
+                return !node || node.dataset.open === "1";
+            };
+            for (const y of [height - 15, height - 45, height - 75]) {
+                for (let x = width - 280; x > 200; x -= 40) {
+                    // Free with some room around it: a line's hit area is wider than the line.
+                    if ([-12, 0, 12].every((d) => isFree(x + d, y) && isFree(x, y + d))) return { x, y };
+                }
+            }
+            return { x: width - 280, y: height - 15 };
+        },
+        viewport
+    );
+    await page.mouse.move(spot.x, spot.y, { steps: 20 });
+}
+
 // Clicks Skip on the first-run tour callout if it is showing. Skip also marks the tour as
 // seen for this browser profile, so it stays away for the rest of the recording.
 async function dismissCoach(page) {
@@ -209,7 +234,9 @@ async function run() {
     // zoom-in animation (plus first-time rendering) has fully finished.
     // On a freshly started app the model may still be loading and the search
     // then finds nothing (it does not re-run when loading finishes) — retry
-    // until results appear.
+    // until results appear. A new browser profile parses the solution first, and the view
+    // starts over when that parse is done: wait for it, or the overview is the closed root.
+    await waitForQuiet(page);
     for (let attempt = 0; ; attempt++) {
         await page.keyboard.press("Control+f");
         await page.waitForSelector(".search-dialog input");
@@ -298,7 +325,7 @@ async function run() {
             await wait(450);
         }
         // Park the cursor off the type, so its hover card does not cover the lines.
-        await page.mouse.move(1000, 705, { steps: 20 });
+        await parkCursor(page);
         await wait(2600); // hold: the stub's lines
         await page.mouse.move(viewport.width / 2, viewport.height / 2, { steps: 20 });
         for (let step = 0; step < stubZoomOutSteps; step++) {
@@ -343,9 +370,12 @@ async function run() {
 
     // Zoom back out to the overview.
     await fitToScreen(page, true);
-    // Park the cursor below the diagram, off every node, so no tooltip shows at the end.
+    // Park the cursor off every node and line once the view has settled, so no tooltip shows
+    // at the end.
     await page.mouse.move(1000, 705, { steps: 20 });
-    await wait(2800); // zoom-out animation + final hold
+    await wait(1600); // zoom-out animation
+    await parkCursor(page);
+    await wait(1200); // final hold
 
     const sceneEnd = Date.now();
     // ---- Scene ends here ---------------------------------------------------
