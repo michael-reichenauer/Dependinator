@@ -39,8 +39,10 @@ public sealed record CloudModelDocument(
 );
 
 // The user's part of a cloud model. Version changes with every stored change of it and is
-// "" for a model that has no user's part (yet).
-public sealed record CloudUserPart(string ModelKey, string Version, string Rules, string Layout)
+// "" for a model that has no user's part (yet). Branch: the git branch of the code that the
+// device which stored it last showed (null: not known, or not in a repo), so a device on
+// another branch can ask before it takes the changes.
+public sealed record CloudUserPart(string ModelKey, string Version, string Rules, string Layout, string? Branch = null)
 {
     public const string NoVersion = "";
 
@@ -50,7 +52,13 @@ public sealed record CloudUserPart(string ModelKey, string Version, string Rules
 // A new user's part for a model. It is stored only when the cloud's version is still
 // BaseVersion (the one the sender merged its changes with; NoVersion: the model has none), so
 // of two devices that send at the same moment the second one merges again.
-public sealed record CloudUserPartUpdate(string NormalizedPath, string BaseVersion, string Rules, string Layout);
+public sealed record CloudUserPartUpdate(
+    string NormalizedPath,
+    string BaseVersion,
+    string Rules,
+    string Layout,
+    string? Branch = null
+);
 
 // The answer to an update. IsStored: Current is the sent part with its new version. Not stored:
 // Current is what the cloud has, for the sender to merge with and send again.

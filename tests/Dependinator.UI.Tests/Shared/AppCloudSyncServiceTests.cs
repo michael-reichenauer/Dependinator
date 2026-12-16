@@ -738,6 +738,134 @@ public class AppCloudSyncServiceTests
         Assert.Single(device.Sut.CloudModels);
     }
 
+    [Fact]
+    public async Task Sync_ShouldStampTheSnapshotAndTheEditsWithTheBranch()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "abc1234def") };
+        code.SetAlias(Core, "The core");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Equal(new ParsedFromDto("main", "abc1234def"), cloud.Snapshot!.Model.ParsedFrom);
+        Assert.Equal("main", cloud.UserPart!.Branch);
+        Assert.Null(code.Sut.ShownSnapshotSource); // Parsed here: the code itself says
+
+        // A device that shows the snapshot says what its picture is of, and its edits are of
+        // that branch
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        await viewer.Sut.RefreshSyncStateAsync();
+        Assert.Equal(new ParsedFromDto("main", "abc1234def"), viewer.Sut.ShownSnapshotSource);
+
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        Assert.Equal("main", cloud.UserPart!.Branch);
+        Assert.Contains("The api", cloud.UserPart.Layout);
+    }
+
+    // The stamp is what a viewer's edits are said to be of: sent again though the code of the
+    // two branches is the same.
+    [Fact]
+    public async Task Sync_ShouldSendTheSnapshotAgain_WhenTheBranchChanged()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(1, cloud.SnapshotPushes);
+
+        code.Head = new("main", "222"); // A new commit of the same structure is no new snapshot
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(1, cloud.SnapshotPushes);
+
+        code.Head = new("feature", "222");
+        AssertOk(await code.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Equal(2, cloud.SnapshotPushes);
+        Assert.Equal(new ParsedFromDto("feature", "222"), cloud.Snapshot!.Model.ParsedFrom);
+    }
+
+    [Fact]
+    public async Task Sync_ShouldLeaveEditsOfAnotherBranchWaiting_WhenTheDiagramIsSharedInTheRepo()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        // The repo is on another branch by the time the edit arrives
+        code.Head = new("feature", "111");
+        code.SetAlias(Core, "The core");
+        int pushes = cloud.UserPartPushes + cloud.SnapshotPushes;
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Equal(new WaitingEdits("main", "feature", cloud.UserPart!.Version), code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+        Assert.Equal(pushes, cloud.UserPartPushes + cloud.SnapshotPushes); // Nothing is synced meanwhile
+        Assert.Single(code.Infos, info => info.Contains("'main'"));
+
+        // Asked once, and the cloud is not read again for the same edits
+        cloud.UserPartPulls = 0;
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(0, cloud.UserPartPulls);
+        Assert.Single(code.Infos);
+
+        // Taken here: merged with this device's own edit, and now edits of this branch
+        AssertOk(await code.Sut.TakeWaitingEditsAsync());
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Equal("feature", cloud.UserPart.Branch);
+
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Null(code.Sut.WaitingEdits);
+    }
+
+    [Fact]
+    public async Task Sync_ShouldTakeWaitingEdits_WhenTheRepoIsBackOnTheirBranch()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
+
+        code.Head = new("main", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+    }
+
+    // A personal diagram is one for all branches on a device, and nothing is written to the
+    // repo: edits are taken as they come.
+    [Fact]
+    public async Task Sync_ShouldTakeEditsOfAnotherBranch_WhenTheDiagramIsNotSharedInTheRepo()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+    }
+
     // A device with the model open: the model as its saved form, which the test edits and
     // parses and the sync changes as ModelService does.
     sealed class Device
@@ -762,6 +890,10 @@ public class AppCloudSyncServiceTests
             modelService.SetupGet(x => x.StructureStamp).Returns(() => new ModelContentStamp(OpenedPath, stamp));
             modelService.Setup(x => x.IsParsedHere(It.IsAny<string>())).Returns(isParsedHere);
             modelService.SetupGet(x => x.IsBeingParsed).Returns(() => IsBeingParsed);
+            modelService.Setup(x => x.GetRepoHeadAsync(It.IsAny<string>())).ReturnsAsync(() => Head);
+            modelService
+                .SetupGet(x => x.Sharing)
+                .Returns(() => new SharingState(IsShared ? SharingStatus.Shared : SharingStatus.NotShared));
             modelService
                 .Setup(x => x.SetCloudSync(ModelPath, It.IsAny<CloudSyncMark?>()))
                 .Callback(
@@ -809,6 +941,10 @@ public class AppCloudSyncServiceTests
         public ModelDto Model { get; private set; }
         public string OpenedPath { get; set; } = ModelPath;
         public bool IsBeingParsed { get; set; }
+
+        // Where the repo of the code is at, and whether the diagram is shared through it
+        public Dependinator.Core.Shared.RepoHead Head { get; set; } = Dependinator.Core.Shared.RepoHead.None;
+        public bool IsShared { get; set; }
         public int ModelChanges { get; private set; }
         public List<string> Infos { get; } = [];
         public long Stamp => stamp;

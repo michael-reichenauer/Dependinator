@@ -84,6 +84,10 @@ interface IModelSharing
     Task<Result> ShareAsync(string path);
 
     Task SetChoiceAsync(string path, SharingChoice choice);
+
+    // The branch and commit of the repo the model is in; RepoHead.None for a model outside a
+    // repo, or when it cannot be read.
+    Task<RepoHead> GetHeadAsync(string path);
 }
 
 [Scoped]
@@ -315,6 +319,13 @@ class ModelSharing(
         {
             gate.Release();
         }
+    }
+
+    public async Task<RepoHead> GetHeadAsync(string path)
+    {
+        if (!CanBeShared(path))
+            return RepoHead.None;
+        return await modelFilesService.GetHeadAsync(path) is RepoHead head ? head : RepoHead.None;
     }
 
     public async Task SetChoiceAsync(string path, SharingChoice choice)

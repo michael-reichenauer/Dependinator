@@ -14,6 +14,13 @@ record SharedModelFiles(bool IsInRepo, string RulesName, string LayoutName, stri
     public bool IsShared => Rules is not null || Layout is not null;
 }
 
+// Where the repo of a model is at: the checked out branch ("" for a detached head) and the
+// commit, both "" for a model outside a git repo of the workspace.
+record RepoHead(string Branch, string Commit)
+{
+    public static readonly RepoHead None = new("", "");
+}
+
 // Reads and writes a model's shared files where the source is: in the language server for VS
 // Code, in the web host itself. The texts are the UI's to make and to read (ModelFiles).
 [Rpc]
@@ -24,6 +31,10 @@ interface IModelFilesService
     // Writes the two files (only the ones whose text differs from the file), and the folder's
     // .gitattributes when it is not there.
     Task<Result> WriteAsync(string modelPath, string rules, string layout);
+
+    // The branch and commit of the repo the model is in, which the cloud copy of the model is
+    // stamped with.
+    Task<Result<RepoHead>> GetHeadAsync(string modelPath);
 }
 
 [Singleton]
@@ -89,6 +100,71 @@ class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFiles
         {
             gate.Release();
         }
+    }
+
+    public Task<Result<RepoHead>> GetHeadAsync(string modelPath)
+    {
+        if (Locate(modelPath) is not { } location || Path.GetDirectoryName(location.Folder) is not { } repoRoot)
+            return Task.FromResult<Result<RepoHead>>(RepoHead.None);
+        return Task.FromResult(Result.Catch(() => ReadHead(repoRoot)));
+    }
+
+    // Read from the repo's own files, without running git: `HEAD` names the branch
+    // ("ref: refs/heads/main") or, detached, the commit; a branch's commit is a file of its
+    // name or a line of `packed-refs`. A worktree's `.git` is a file that names its git
+    // folder, whose branches are in the main repo's (`commondir`).
+    internal static RepoHead ReadHead(string repoRoot)
+    {
+        var gitDir = Path.Combine(repoRoot, ".git");
+        if (File.Exists(gitDir))
+        {
+            var pointer = File.ReadAllText(gitDir).Trim();
+            if (!pointer.StartsWith("gitdir:", StringComparison.Ordinal))
+                return RepoHead.None;
+            gitDir = Path.GetFullPath(Path.Combine(repoRoot, pointer["gitdir:".Length..].Trim()));
+        }
+        var headPath = Path.Combine(gitDir, "HEAD");
+        if (!File.Exists(headPath))
+            return RepoHead.None;
+
+        var head = File.ReadAllText(headPath).Trim();
+        const string RefPrefix = "ref:";
+        if (!head.StartsWith(RefPrefix, StringComparison.Ordinal))
+            return new RepoHead("", head);
+
+        var refName = head[RefPrefix.Length..].Trim();
+        const string BranchPrefix = "refs/heads/";
+        var branch = refName.StartsWith(BranchPrefix, StringComparison.Ordinal)
+            ? refName[BranchPrefix.Length..]
+            : refName;
+        return new RepoHead(branch, ReadRef(gitDir, refName));
+    }
+
+    // The commit of a branch, "" for one without a commit yet (a new repo).
+    static string ReadRef(string gitDir, string refName)
+    {
+        var commonDirPath = Path.Combine(gitDir, "commondir");
+        var commonDir = File.Exists(commonDirPath)
+            ? Path.GetFullPath(Path.Combine(gitDir, File.ReadAllText(commonDirPath).Trim()))
+            : gitDir;
+        foreach (var dir in new[] { gitDir, commonDir }.Distinct())
+        {
+            var refPath = Path.Combine(dir, refName);
+            if (File.Exists(refPath))
+                return File.ReadAllText(refPath).Trim();
+        }
+
+        var packedPath = Path.Combine(commonDir, "packed-refs");
+        if (!File.Exists(packedPath))
+            return "";
+        foreach (var line in File.ReadLines(packedPath))
+        {
+            // "<commit> <ref name>"; comments start with '#', a tag's own commit with '^'
+            var parts = line.Split(' ', 2);
+            if (parts.Length == 2 && parts[1].Trim() == refName)
+                return parts[0];
+        }
+        return "";
     }
 
     record Location(string Folder, string Name)

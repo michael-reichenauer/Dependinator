@@ -32,8 +32,12 @@ static class CloudModelSerializer
         );
     }
 
-    public static CloudUserPartUpdate CreateUserPartUpdate(string modelPath, string baseVersion, ModelFiles files) =>
-        new(CloudModelPath.Normalize(modelPath), baseVersion, files.Rules, files.Layout);
+    public static CloudUserPartUpdate CreateUserPartUpdate(
+        string modelPath,
+        string baseVersion,
+        ModelFiles files,
+        string? branch = null
+    ) => new(CloudModelPath.Normalize(modelPath), baseVersion, files.Rules, files.Layout, branch);
 
     // A hash of what the model is made of, as a parse gives it: the nodes and links with their
     // parsed properties, in a fixed order, without anything of the layout. Two models of the

@@ -46,8 +46,9 @@ sealed class HybridCloudSyncService : ICloudSyncService
     public Task<Result<CloudUserPartResult>> PushUserPartAsync(
         string modelPath,
         string baseVersion,
-        ModelFiles files
-    ) => ForwardAsync(service => service.PushUserPartAsync(modelPath, baseVersion, files));
+        ModelFiles files,
+        string? branch = null
+    ) => ForwardAsync(service => service.PushUserPartAsync(modelPath, baseVersion, files, branch));
 
     // Selects and invokes the sync service based on whether the VS Code webview bridge is present.
     // The bridge is injected by the VS Code webview before the app boots, so the answer cannot

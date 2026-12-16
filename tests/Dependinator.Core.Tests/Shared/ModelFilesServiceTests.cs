@@ -167,4 +167,70 @@ public class ModelFilesServiceTests : IDisposable
         }
         return false;
     }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveTheBranchAndItsCommit()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "ref: refs/heads/feature/login\n");
+        Directory.CreateDirectory(Path.Combine(root, ".git", "refs", "heads", "feature"));
+        File.WriteAllText(Path.Combine(root, ".git", "refs", "heads", "feature", "login"), "abc123\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("feature/login", "abc123"), head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldReadACommitFromThePackedRefs()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(
+            Path.Combine(root, ".git", "packed-refs"),
+            "# pack-refs with: peeled fully-peeled sorted\n111 refs/heads/dev\n222 refs/heads/main\n^333\n"
+        );
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("main", "222"), head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveNoBranch_WhenTheHeadIsDetached()
+    {
+        File.WriteAllText(Path.Combine(root, ".git", "HEAD"), "abc123\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("", "abc123"), head);
+    }
+
+    // A worktree's .git is a file that names its git folder, and its branches are in the
+    // main repo's.
+    [Fact]
+    public async Task GetHeadAsync_ShouldReadAWorktree()
+    {
+        var main = Path.Combine(root, "main-git");
+        var own = Path.Combine(main, "worktrees", "tree");
+        Directory.CreateDirectory(Path.Combine(main, "refs", "heads"));
+        Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(main, "refs", "heads", "fix"), "777\n");
+        File.WriteAllText(Path.Combine(own, "HEAD"), "ref: refs/heads/fix\n");
+        File.WriteAllText(Path.Combine(own, "commondir"), "../..\n");
+        Directory.Delete(Path.Combine(root, ".git"));
+        File.WriteAllText(Path.Combine(root, ".git"), $"gitdir: {own}\n");
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(new RepoHead("fix", "777"), head);
+    }
+
+    [Fact]
+    public async Task GetHeadAsync_ShouldGiveNone_OutsideARepo()
+    {
+        Directory.Delete(Path.Combine(root, ".git"));
+
+        var head = AssertOk(await service.GetHeadAsync(ModelPath("App.sln")));
+
+        Assert.Equal(RepoHead.None, head);
+    }
 }

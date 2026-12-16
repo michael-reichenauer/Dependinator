@@ -30,7 +30,13 @@ interface ICloudSyncService
 
     // Sends the user's part, which the cloud stores when its own is still baseVersion (the one
     // files were merged with); else the answer carries the cloud's part to merge with again.
-    Task<Result<CloudUserPartResult>> PushUserPartAsync(string modelPath, string baseVersion, ModelFiles files);
+    // branch: the git branch of the code this device shows the model of (CloudUserPart.Branch).
+    Task<Result<CloudUserPartResult>> PushUserPartAsync(
+        string modelPath,
+        string baseVersion,
+        ModelFiles files,
+        string? branch = null
+    );
 }
 
 // Fallback implementation used when cloud sync is not supported in the current host.
@@ -64,7 +70,8 @@ class NoCloudSyncService : ICloudSyncService
     public Task<Result<CloudUserPartResult>> PushUserPartAsync(
         string modelPath,
         string baseVersion,
-        ModelFiles files
+        ModelFiles files,
+        string? branch = null
     ) => NotAvailableAsync<CloudUserPartResult>();
 
     static Task<Result<T>> NotAvailableAsync<T>()

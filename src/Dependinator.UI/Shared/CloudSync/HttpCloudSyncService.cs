@@ -106,12 +106,13 @@ sealed class HttpCloudSyncService : ICloudSyncService
     public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
         string modelPath,
         string baseVersion,
-        ModelFiles files
+        ModelFiles files,
+        string? branch = null
     )
     {
         return await httpClient.PushUserPartAsync(
             CloudModelPath.CreateKey(modelPath),
-            CloudModelSerializer.CreateUserPartUpdate(modelPath, baseVersion, files)
+            CloudModelSerializer.CreateUserPartUpdate(modelPath, baseVersion, files, branch)
         );
     }
 }

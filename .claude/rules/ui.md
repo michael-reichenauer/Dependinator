@@ -536,6 +536,23 @@ there is no conflict any more. The lessons of that design that still hold are ke
   writes, and its wait for the lock has a time limit: a static lock was never released once a
   page closed during an update, and no circuit of the server host started any more (every
   e2e test failed at "app ready").
+- **A snapshot and the user's part name their branch** (phase 3, part 2, Dec 16). A parsing
+  device asks where its repo is at (`IModelService.GetRepoHeadAsync`, Core's
+  `IModelFilesService.GetHeadAsync` reads `.git/HEAD` itself) and stamps the snapshot it sends
+  (`ModelDto.ParsedFrom`, only in the cloud's copy); a device that takes a snapshot keeps the
+  stamp in its mark (`CloudSyncMark.ParsedFrom`), shows it in the sync menu
+  (`ShownSnapshotSource`) and stamps the user's part it stores with that branch
+  (`CloudUserPart.Branch`). A parsing device sends its snapshot again when its branch is not
+  the one its mark names, though the structure is the same; a new commit alone sends nothing.
+  A branch switch that changes neither the code nor the diagram is noticed at the next sync
+  only (`RefreshFlags` does not ask for the head).
+- **Edits of another branch wait** (`WaitingEdits`, the same day): on a parsing device whose
+  diagram is shared in the repo (`SharingStatus.Shared`, so an edit is written to the branch's
+  files), a cloud part of another branch that would change the model is not merged and nothing
+  of the model is synced, until the user takes it from the sync menu (`TakeWaitingEditsAsync`,
+  remembered per part version in memory; the mark covers it after) or the repo is on that
+  branch. Not asked for a personal diagram, a detached head, a part without a branch, or edits
+  that change nothing here. While they wait the cloud is not asked again for the same part.
 - **Found in review, each a way to lose or repeat work:**
   - What the user draws (notes, zones, drawn nodes and links: `IsManual`) is not in the
     structure hash. Counted there, a note added in the browser app came back as a new
