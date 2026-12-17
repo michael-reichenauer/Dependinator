@@ -66,7 +66,7 @@ inside, and jump from any node straight to its source.
 - **C# and Bicep.** .NET solutions are parsed with Roslyn, Azure Bicep
   deployments with the Bicep compiler; resources carry their Azure icons, local
   modules expand in place, and existing resources show as externals.
-- **TypeScript and JavaScript (new).** A project (a `tsconfig.json`, a
+- **TypeScript and JavaScript.** A project (a `tsconfig.json`, a
   `jsconfig.json`, or a `package.json` for plain JavaScript) is drawn as its
   folders and files, with classes and interfaces inside and each file's
   functions as rows; the TypeScript compiler resolves what uses what, across
