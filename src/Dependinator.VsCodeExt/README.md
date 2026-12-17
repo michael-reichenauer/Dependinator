@@ -1,15 +1,14 @@
 # Dependinator
 
 See your C#/.NET codebase or Azure Bicep deployment as an interactive dependency map, right inside VS Code.
+
+![Searching for a node and flying to it, exploring its dependencies in the Dependencies explorer, clicking a line stub to follow its lines, then zooming in until the type opens into its member card and hovering it for tooltips](https://github.com/michael-reichenauer/Dependinator/raw/HEAD/docs/images/demo.webp)
+
 Dependinator parses your solution and draws it as a zoomable map: projects,
 namespaces, types and members are nested nodes, dependencies are the lines
 between them. A Bicep deployment is drawn the same way: modules and resources
 with their Azure icons, parameters and outputs, and the dependencies between them. Zoom out for the big picture, zoom in to see how a component works
 inside, and jump from any node straight to its source.
-
-![The Dependinator map of a solution: projects as containers, their namespaces and types inside, and dependencies as lines between them](https://github.com/michael-reichenauer/Dependinator/raw/HEAD/docs/images/hero.png)
-
-![The Dependinator map of a Bicep deployment: the apps resource group with Front Door, App Service, AI Search, Functions, Container Apps, API Management and Azure OpenAI drawn with their Azure icons, and the dependencies between them](https://github.com/michael-reichenauer/Dependinator/raw/HEAD/docs/images/bicep.png)
 
 Dependinator is in beta: the core works end to end, but expect rough edges and
 the occasional breaking change between versions. Feedback shapes what gets built
@@ -27,19 +26,13 @@ next, so please [report bugs and ideas](https://github.com/michael-reichenauer/D
 
 ## Features
 
+### Explore
+
 - **Interactive map.** Pan, zoom and double-click to drill into any node. The
   breadcrumb and search (`Ctrl+F`) take you anywhere in one step. Lines are
   drawn soft until you select or hover a node, so busy diagrams stay readable.
   A line from inside a container ends in a short stub at the node; click the
   stub to draw its lines all the way to the other end.
-- **C# and Bicep.** .NET solutions are parsed with Roslyn, Azure Bicep
-  deployments with the Bicep compiler; resources carry their Azure icons, local
-  modules expand in place, and existing resources show as externals.
-- **TypeScript and JavaScript (new).** A project (a `tsconfig.json`, a
-  `jsconfig.json`, or a `package.json` for plain JavaScript) is drawn as its
-  folders and files, with classes and interfaces inside and each file's
-  functions as rows; the TypeScript compiler resolves what uses what, across
-  imports and out to the packages.
 - **Types as UML cards.** Zoom into a type and it opens into a card with its
   fields, constructors, properties and methods, their signatures and comments,
   a padlock on private members, and a line from each member that has
@@ -50,6 +43,24 @@ next, so please [report bugs and ideas](https://github.com/michael-reichenauer/D
 - **Jump to code.** Open the source of a node or dependency in the editor. The
   map can also follow the file you are editing.
 - **Automatic refresh.** The map updates when source files change (configurable).
+
+### Languages
+
+- **C# and Bicep.** .NET solutions are parsed with Roslyn, Azure Bicep
+  deployments with the Bicep compiler; resources carry their Azure icons, local
+  modules expand in place, and existing resources show as externals.
+- **TypeScript and JavaScript (new).** A project (a `tsconfig.json`, a
+  `jsconfig.json`, or a `package.json` for plain JavaScript) is drawn as its
+  folders and files, with classes and interfaces inside and each file's
+  functions as rows; the TypeScript compiler resolves what uses what, across
+  imports and out to the packages.
+
+<p align="center">
+  <img src="https://github.com/michael-reichenauer/Dependinator/raw/HEAD/docs/images/bicep.png" width="60%" alt="A Bicep deployment in Dependinator: Front Door, App Service, AI Search, Functions, Container Apps, API Management and Azure OpenAI drawn with their Azure icons, and the dependencies between them" />
+</p>
+
+### Make it yours
+
 - **Edit mode.** Arrange nodes, pick icons and colors, add notes, draw your own
   nodes and links, or sketch an architecture from an empty model. Every edit can
   be undone.
@@ -57,6 +68,13 @@ next, so please [report bugs and ideas](https://github.com/michael-reichenauer/D
 - **Light and dark themes**, a mini-map, a legend, and export of the diagram as
   an image. One **Settings** dialog holds the theme, layout density, line and
   badge options, and the AI.
+- **Multiple models** per workspace, with optional sync across devices and the
+  companion web app at [dependinator.com](https://dependinator.com). With more
+  than one solution, deployment or project in the workspace, a model of the
+  **whole workspace** shows the ones you tick side by side in one diagram.
+
+### AI
+
 - **AI help.** Ask questions about the model (the nodes in the answer link to
   the diagram), take an AI-planned tour of the codebase's key parts (Help › Tour
   This Codebase), have a dependency cycle or a broken architecture rule reviewed,
@@ -69,10 +87,6 @@ next, so please [report bugs and ideas](https://github.com/michael-reichenauer/D
 - **AI agents can ask about the map.** A local MCP server lets Copilot's agent
   mode (and Claude Code, after *Dependinator: Connect Claude Code*) look up
   nodes, dependencies, paths, cycles and architecture rules of the open diagram.
-- **Multiple models** per workspace, with optional sync across devices and the
-  companion web app at [dependinator.com](https://dependinator.com). With more
-  than one solution, deployment or project in the workspace, a model of the
-  **whole workspace** shows the ones you tick side by side in one diagram.
 
 ## Requirements
 
@@ -100,8 +114,6 @@ next, so please [report bugs and ideas](https://github.com/michael-reichenauer/D
 The **Help** button in the Dependinator app bar opens the
 [user guide](https://dependinator.com/help) with detailed usage instructions,
 navigation tips, and keyboard/mouse controls.
-
-![Searching for a node and flying to it, exploring its dependencies in the Dependencies explorer, clicking a line stub to follow its lines, then zooming in until the type opens into its member card and hovering it for tooltips](https://github.com/michael-reichenauer/Dependinator/raw/HEAD/src/Dependinator.VsCodeExt/resources/demo.gif)
 
 ## Commands
 

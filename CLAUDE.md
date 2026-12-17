@@ -105,8 +105,8 @@ python3 scripts/language-icons/generate.py             # regenerate the language
 ./scripts/gen-demo csharp                              # regenerate demo.model by parsing Dependinator.slnx (e2e tests encode its facts: run the full e2e suite after)
 ./scripts/gen-demo bicep                               # regenerate demo-bicep.model from examples/bicep/webshop.bicep (after changing the example)
 
-# Demo gif (VS Code extension README)
-./scripts/record-demo                                  # re-record src/Dependinator.VsCodeExt/resources/demo.gif (scenario in scripts/record-demo.mjs; needs ffmpeg + global @playwright/cli; it once left demo.model modified: check git status after)
+# Demo animation (top of both READMEs)
+./scripts/record-demo                                  # re-record docs/images/demo.webp (scenario in scripts/record-demo.mjs; needs ffmpeg, img2webp (apt install webp) + global @playwright/cli; it once left demo.model modified: check git status after)
 
 # Packages
 ./scripts/updatepackages -u                            # upgrade non-major packages
