@@ -1,0 +1,4 @@
+# Dependinator's shared diagram files: one JSON object per line, sorted.
+# A merge keeps the lines of both sides, and Dependinator reads the last line about a thing.
+*.rules text eol=lf merge=union
+*.layout text eol=lf merge=union
