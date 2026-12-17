@@ -1,6 +1,7 @@
 using Dependinator.Core;
 using Dependinator.Core.CloudSync;
 using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Sharing;
 using Shared;
 
 namespace Dependinator.UI.Shared.CloudSync;
@@ -93,6 +94,24 @@ class VsCodeRpcCloudSyncService : IVsCodeCloudSyncService
     {
         string modelKey = CloudModelPath.CreateKey(modelPath);
         return await CallAsync("delete", () => rpcService.DeleteAsync(modelKey));
+    }
+
+    public async Task<Result<CloudUserPart>> PullUserPartAsync(string modelPath)
+    {
+        string modelKey = CloudModelPath.CreateKey(modelPath);
+        return await CallAsync("pull user part", () => rpcService.PullUserPartAsync(modelKey));
+    }
+
+    public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
+        string modelPath,
+        string baseVersion,
+        ModelFiles files,
+        string? branch = null
+    )
+    {
+        string modelKey = CloudModelPath.CreateKey(modelPath);
+        CloudUserPartUpdate update = CloudModelSerializer.CreateUserPartUpdate(modelPath, baseVersion, files, branch);
+        return await CallAsync("push user part", () => rpcService.PushUserPartAsync(modelKey, update));
     }
 
     // Awaits an RPC call with a timeout; a dead or missing LSP must not hang the UI forever.

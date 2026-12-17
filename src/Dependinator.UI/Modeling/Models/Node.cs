@@ -32,6 +32,10 @@ class Node : IItem
     public Node Parent { get; private set; }
     NodeType type = NodeType.None;
     public DateTime UpdateStamp { get; set; }
+
+    // The parse that added the node to the model (Model.UpdateStamp then); not set for a node
+    // of a loaded model. A refresh tells by it which nodes are new (RenameGuess).
+    public DateTime AddedStamp { get; set; }
     public bool? IsPrivate { get; set; }
 
     // A member row's signature, shown after its name (Parsing.NodeProperties.Signature).

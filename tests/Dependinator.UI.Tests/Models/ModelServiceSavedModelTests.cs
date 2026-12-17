@@ -11,9 +11,8 @@ using ParsedNode = Dependinator.Core.Parsing.Node;
 
 namespace Dependinator.UI.Tests.Models;
 
-// Opening a saved model: it is the model that was saved (the cloud sync compares its content
-// hash, so a load that changes it is a change nobody made), and the parse that follows waits
-// for the cloud sync's check of it.
+// Opening a saved model: it is the model that was saved (a load that changes it is a change
+// nobody made), and what the cloud sync changes in the open model waits for a parse of it.
 public class ModelServiceSavedModelTests
 {
     const string Path = "/repo/App.sln";
@@ -32,7 +31,6 @@ public class ModelServiceSavedModelTests
     readonly Mock<IModelListService> modelListService = new();
     readonly Mock<IParserService> parserService = new();
     readonly Mock<IPersistenceService> persistenceService = new();
-    readonly Mock<ICloudCopyCheck> cloudCopyCheck = new();
     readonly TaskCompletionSource parsed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ModelServiceSavedModelTests()
@@ -57,18 +55,18 @@ public class ModelServiceSavedModelTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            cloudCopyCheck.Object
+            Mock.Of<Dependinator.UI.Modeling.Sharing.IModelSharing>()
         );
 
     // A passed-through node has no saved boundary, so each load flagged the node it fills for a
-    // layout until that node was opened on screen: the saved model, and the hash the cloud sync
-    // compares, changed with what the user had looked at.
+    // layout until that node was opened on screen: the saved model changed with what the user
+    // had looked at.
     [Fact]
-    public async Task LoadAsync_ShouldKeepTheContentHash_OfASavedModelWithAPassedThroughNode()
+    public async Task LoadAsync_ShouldGiveTheSavedModel_WithAPassedThroughNode()
     {
         ModelDto saved = await ParseAndLayOutAsync();
         Assert.DoesNotContain(saved.Nodes, n => n.IsChildrenLayoutRequired);
-        string savedHash = CloudModelSerializer.GetContentHash(saved);
+        string savedContent = Content(saved);
         persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
         IModelMgr modelMgr = new ModelMgr(new StateMgr());
         using var modelService = CreateModelService(modelMgr);
@@ -76,56 +74,31 @@ public class ModelServiceSavedModelTests
         AssertOk(await modelService.LoadAsync(Path));
 
         Assert.True(modelMgr.WithModel(m => m.Nodes[NodeId.FromName($"{Assembly}.App")].IsPassThrough));
-        Assert.Equal(savedHash, ContentHash(modelService));
+        Assert.Equal(savedContent, Content(modelService));
 
         // ... and the parse of the unchanged source that follows leaves it too
         await parsed.Task.WaitAsync(Timeout);
         AssertOk(await modelService.RefreshAsync());
-        Assert.Equal(savedHash, ContentHash(modelService));
+        Assert.Equal(savedContent, Content(modelService));
     }
 
+    // A saved model is parsed right after it opened: nothing of the cloud is waited for
     [Fact]
-    public async Task LoadAsync_ShouldParseTheSavedModel_OnlyAfterTheCloudCheck()
+    public async Task LoadAsync_ShouldParseTheSavedModel()
     {
         ModelDto saved = await ParseAndLayOutAsync();
         persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        TaskCompletionSource<bool> check = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        cloudCopyCheck.Setup(c => c.PullNewerAsync(Path)).Returns(check.Task);
         using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
 
         AssertOk(await modelService.LoadAsync(Path));
-        await Task.Delay(50);
-        VerifyParses(Times.Never());
 
-        check.SetResult(false);
         await parsed.Task.WaitAsync(Timeout);
     }
 
-    // A file saved (or the Refresh button) right after the model opened: parsed before the
-    // check came back, the model had changed here when the newer cloud copy was found.
+    // Changed in the middle of a parse, the nodes the parse had passed would be the changed
+    // model's and look removed from the source at the parse's end, with their layout.
     [Fact]
-    public async Task RefreshAsync_ShouldWaitForTheCloudCheck_OfTheModelJustOpened()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        TaskCompletionSource<bool> check = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        cloudCopyCheck.Setup(c => c.PullNewerAsync(Path)).Returns(check.Task);
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-        AssertOk(await modelService.LoadAsync(Path));
-
-        Task<Result> refresh = modelService.RefreshAsync();
-        await Task.Delay(50);
-        VerifyParses(Times.Never());
-
-        check.SetResult(false);
-        AssertOk(await refresh.WaitAsync(Timeout));
-        VerifyParses(Times.AtLeastOnce());
-    }
-
-    // Replaced in the middle of a parse, the nodes the parse had passed would be the copy's and
-    // look removed from the source at the parse's end, with their layout.
-    [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldWaitForARunningParse()
+    public async Task ChangeCurrentModelAsync_ShouldWaitForARunningParse()
     {
         ModelDto saved = await ParseAndLayOutAsync();
         persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
@@ -144,73 +117,52 @@ public class ModelServiceSavedModelTests
         Task<Result> refresh = modelService.RefreshAsync();
         await parsing.Task.WaitAsync(Timeout);
 
-        Task<Result<ModelInfo>> replace = modelService.ReplaceCurrentModelAsync(Path, saved, isUsersChoice: false);
+        Task<Result<bool>> change = modelService.ChangeCurrentModelAsync(Path, _ => saved);
         await Task.Delay(50);
-        Assert.False(replace.IsCompleted);
+        Assert.False(change.IsCompleted);
 
         parse.SetResult(new Error("stopped"));
         AssertError(await refresh.WaitAsync(Timeout));
-        AssertOk(await replace.WaitAsync(Timeout));
+        Assert.True(AssertOk(await change.WaitAsync(Timeout)));
     }
 
-    // A model with no saved copy is filled by its first parse, outside the refresh gate. Its
-    // cloud copy (a new device: the model is in the cloud, and the parse is no edit) waits for
-    // that parse too, or the rest of the parse was added to the copy.
+    // A model with no saved copy is filled by its first parse, outside the refresh gate. What
+    // the cloud has of it (a new device: the model is in the cloud) waits for that parse too,
+    // or the rest of the parse was added to the changed model.
     [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldWaitForTheFirstParse()
+    public async Task ChangeCurrentModelAsync_ShouldWaitForTheFirstParse()
     {
         ModelDto cloudCopy = await ParseAndLayOutAsync();
         IModelMgr modelMgr = new ModelMgr(new StateMgr());
         Mock<IApplicationEvents> applicationEvents = new();
         using var modelService = CreateModelService(modelMgr, applicationEvents.Object);
-        Task<Result<ModelInfo>>? replace = null;
-        int? nodesWhenReplaced = null;
+        Task<Result<bool>>? change = null;
+        int? nodesWhenChanged = null;
         // The parse tells of the model once it is the open one, before its items are added
         applicationEvents
             .Setup(e => e.TriggerModelChanged())
             .Callback(() =>
             {
                 if (modelMgr.ModelPath == Path)
-                    replace ??= modelService.ReplaceCurrentModelAsync(Path, cloudCopy, isUsersChoice: false);
+                    change ??= modelService.ChangeCurrentModelAsync(Path, current =>
+                    {
+                        nodesWhenChanged = current.Nodes.Count;
+                        return cloudCopy;
+                    });
             });
-        persistenceService
-            .Setup(p => p.WriteAsync(Path, It.IsAny<ModelDto>()))
-            .Callback(() => nodesWhenReplaced ??= modelMgr.WithModel(m => m.Nodes.Count))
-            .ReturnsAsync(Result.Ok);
 
         AssertOk(await modelService.LoadAsync(Path));
-        int parsedNodes = modelMgr.WithModel(m => m.Nodes.Count);
-        AssertOk(await replace!.WaitAsync(Timeout));
+        AssertOk(await change!.WaitAsync(Timeout));
 
-        Assert.Equal(parsedNodes, nodesWhenReplaced);
+        // All of the parse, as the copy made of the same one (the model itself is being
+        // filled with the change by now, so its nodes are not counted here)
+        Assert.Equal(cloudCopy.Nodes.Count, nodesWhenChanged);
     }
 
-    // No saved model here: a sync baseline of this device is of a copy that is gone (deleted
-    // here only), and with it the new parse was a change to push over the cloud copy.
+    // The first parse of a model the user left goes on for as long as it takes: a change of
+    // the model that is open now does not wait for it (the sync holds its locks meanwhile).
     [Fact]
-    public async Task LoadAsync_ShouldForgetTheSyncedCopy_OfAModelWithNoSavedCopy()
-    {
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-
-        AssertOk(await modelService.LoadAsync(Path));
-        cloudCopyCheck.Verify(c => c.ForgetSyncedCopyAsync(Path), Times.Once);
-
-        // A saved model that is there and cannot be read (for now) keeps what was synced
-        persistenceService.Setup(p => p.ExistsAsync(Path)).ReturnsAsync(true);
-        cloudCopyCheck.Invocations.Clear();
-        AssertOk(await modelService.LoadAsync(Path));
-        cloudCopyCheck.Verify(c => c.ForgetSyncedCopyAsync(It.IsAny<string>()), Times.Never);
-
-        ModelDto saved = AssertOk(modelService.GetCurrentModelDto());
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        AssertOk(await modelService.LoadAsync(Path));
-        cloudCopyCheck.Verify(c => c.ForgetSyncedCopyAsync(It.IsAny<string>()), Times.Never);
-    }
-
-    // The first parse of a model the user left goes on for as long as it takes: a pull of the
-    // model that is open now does not wait for it (it holds the sync locks meanwhile).
-    [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldNotWaitForTheFirstParseOfAnotherModel()
+    public async Task ChangeCurrentModelAsync_ShouldNotWaitForTheFirstParseOfAnotherModel()
     {
         const string OtherPath = "/repo/Other.sln";
         ModelDto saved = await ParseAndLayOutAsync();
@@ -229,47 +181,17 @@ public class ModelServiceSavedModelTests
         await otherParsing.Task.WaitAsync(Timeout);
         AssertOk(await modelService.LoadAsync(Path));
 
-        AssertOk(await modelService.ReplaceCurrentModelAsync(Path, saved, isUsersChoice: false).WaitAsync(Timeout));
+        AssertOk(await modelService.ChangeCurrentModelAsync(Path, _ => saved).WaitAsync(Timeout));
 
         otherParse.SetResult(new Error("stopped"));
         AssertError(await otherLoad.WaitAsync(Timeout));
     }
 
-    // The pull replaced the model and parses it itself: a second parse here would be of the
-    // model the pull is loading.
-    [Fact]
-    public async Task LoadAsync_ShouldLeaveTheParseToThePull_WhenANewerCloudCopyWasPulled()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        cloudCopyCheck.Setup(c => c.PullNewerAsync(Path)).ReturnsAsync(true).Callback(() => asked.TrySetResult());
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-
-        AssertOk(await modelService.LoadAsync(Path));
-        await asked.Task.WaitAsync(Timeout);
-        await Task.Delay(50);
-
-        VerifyParses(Times.Never());
-    }
-
-    // A model without a saved copy was never synced from here: it is parsed at once
-    [Fact]
-    public async Task LoadAsync_ShouldNotWaitForTheCloud_WhenTheModelIsParsedForTheFirstTime()
-    {
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-
-        AssertOk(await modelService.LoadAsync(Path));
-
-        VerifyParses(Times.Once());
-        cloudCopyCheck.Verify(c => c.PullNewerAsync(It.IsAny<string>()), Times.Never);
-    }
-
     // A version before Nov 23 2026 saved the layout flag each load set on a node filled by a
-    // pass-through node. A load now clears it, so the loaded model is not the saved one: the
-    // cloud sync hears of it (the model is still what was last synced) and the model is saved.
+    // pass-through node. A load now clears it, so the loaded model is not the saved one: it is
+    // saved as it is now.
     [Fact]
-    public async Task LoadAsync_ShouldTellTheCloudSync_WhenTheLoadChangedTheSavedModel()
+    public async Task LoadAsync_ShouldSaveTheModel_WhenTheLoadChangedTheSavedModel()
     {
         ModelDto saved = await ParseAndLayOutAsync();
         saved.Nodes.Single(n => n.Name == Assembly).IsChildrenLayoutRequired = true;
@@ -280,42 +202,33 @@ public class ModelServiceSavedModelTests
 
         AssertOk(await modelService.LoadAsync(Path));
 
-        cloudCopyCheck.Verify(c => c.AcceptLoadChangeAsync(Path, saved), Times.Once);
         Assert.False(modelMgr.WithModel(m => m.Nodes[NodeId.FromName(Assembly)].IsChildrenLayoutRequired));
         Assert.True(modelService.ContentStamp.Saves >= before.Saves + 2, "A load and a save request");
     }
 
+    // What the cloud has of a model was on its way when the user opened another model: loaded
+    // into that one, it would replace it, and after the next sync its cloud copy.
     [Fact]
-    public async Task LoadAsync_ShouldNotTellTheCloudSync_WhenTheLoadedModelIsTheSavedOne()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-
-        AssertOk(await modelService.LoadAsync(Path));
-
-        cloudCopyCheck.Verify(c => c.AcceptLoadChangeAsync(It.IsAny<string>(), It.IsAny<ModelDto>()), Times.Never);
-    }
-
-    // The cloud copy of a model was on its way when the user opened another model: written
-    // over that one, it would replace its saved copy, and after the next push its cloud copy.
-    [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldReplaceNothing_WhenAnotherModelIsOpen()
+    public async Task ChangeCurrentModelAsync_ShouldChangeNothing_WhenAnotherModelIsOpen()
     {
         ModelDto saved = await ParseAndLayOutAsync();
         persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
         using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
         AssertOk(await modelService.LoadAsync(Path));
-        persistenceService.Invocations.Clear();
+        bool isAsked = false;
 
-        AssertError(await modelService.ReplaceCurrentModelAsync("/repo/Other.sln", saved, isUsersChoice: false));
+        AssertError(await modelService.ChangeCurrentModelAsync("/repo/Other.sln", _ =>
+            {
+                isAsked = true;
+                return saved;
+            }));
 
-        persistenceService.Verify(p => p.WriteAsync(It.IsAny<string>(), It.IsAny<ModelDto>()), Times.Never);
+        Assert.False(isAsked);
     }
 
-    // The copy has the view of the device that pushed it; this device keeps its own
+    // A snapshot has the view of the device that sent it; this device keeps its own
     [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldKeepTheView()
+    public async Task ChangeCurrentModelAsync_ShouldKeepTheView()
     {
         ModelDto saved = await ParseAndLayOutAsync() with { Zoom = 2, Offset = new Pos(10, 20) };
         persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
@@ -324,40 +237,61 @@ public class ModelServiceSavedModelTests
         AssertOk(await modelService.LoadAsync(Path));
 
         ModelDto cloudCopy = saved with { Zoom = 7, Offset = new Pos(500, 600) };
-        ModelInfo replaced = AssertOk(
-            await modelService.ReplaceCurrentModelAsync(Path, cloudCopy, isUsersChoice: false)
-        );
+        Assert.True(AssertOk(await modelService.ChangeCurrentModelAsync(Path, _ => cloudCopy)));
 
-        Assert.Equal(2, replaced.Zoom);
         Assert.Equal((2, new Pos(10, 20)), modelMgr.WithModel(m => (m.Zoom, m.Offset)));
-        persistenceService.Verify(p => p.WriteAsync(Path, It.Is<ModelDto>(m => m.Zoom == 2)), Times.Once);
     }
 
-    // The mark the cloud sync goes by (Model.HasUserEdits): a parse is no edit of the user's,
-    // a save request of the app's commands is, a sync clears it, and it is saved with the model.
+    // The change is made of the model as it is when no parse runs: it can find that the model
+    // is no longer what it was made for (edited meanwhile) and leave it.
     [Fact]
-    public async Task HasUserEdits_ShouldBeSetByAnEdit_NotByAParse_AndClearedByASync()
+    public async Task ChangeCurrentModelAsync_ShouldLeaveTheModel_WhenTheChangeGivesNone()
     {
+        ModelDto saved = await ParseAndLayOutAsync();
+        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
         using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
         AssertOk(await modelService.LoadAsync(Path));
+        await parsed.Task.WaitAsync(Timeout);
         AssertOk(await modelService.RefreshAsync());
-        Assert.False(modelService.HasUserEdits);
+        ModelContentStamp before = modelService.ContentStamp;
 
-        modelService.TriggerSave();
-        Assert.True(modelService.HasUserEdits);
-        Assert.True(AssertOk(modelService.GetCurrentModelDto()).HasUserEdits);
+        Assert.False(AssertOk(await modelService.ChangeCurrentModelAsync(Path, _ => null)));
 
-        // Synced as it was before a later edit: that edit is still to sync
-        ModelContentStamp pushed = modelService.ContentStamp;
-        modelService.TriggerSave();
-        Assert.Null(modelService.MarkSynced(pushed));
-        Assert.True(modelService.HasUserEdits);
+        Assert.Equal(before, modelService.ContentStamp);
+    }
 
-        ModelContentStamp synced = modelService.ContentStamp;
-        ModelContentStamp? marked = modelService.MarkSynced(synced);
-        Assert.False(modelService.HasUserEdits);
-        Assert.True(marked?.Saves > synced.Saves, "Clearing the mark saves the model");
-        Assert.Equal(modelService.ContentStamp, modelService.MarkSynced(modelService.ContentStamp));
+    // What the model and its cloud copy had in common at their last sync (CloudSyncMark) is
+    // saved with the model: a model made by a parse has none, a saved model has its own.
+    [Fact]
+    public async Task CloudSync_ShouldBeSavedWithTheModel_AndNotBeOfAModelParsedAnew()
+    {
+        CloudSyncMark mark = new("account", "snapshot", "version 1", "rules", "layout");
+        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
+        AssertOk(await modelService.LoadAsync(Path));
+        Assert.Null(AssertOk(modelService.GetCurrentModelDto()).CloudSync);
+        ModelContentStamp before = modelService.ContentStamp;
+
+        modelService.SetCloudSync(Path, mark);
+        ModelDto saved = AssertOk(modelService.GetCurrentModelDto());
+        Assert.Equal(mark, saved.CloudSync);
+        Assert.True(modelService.ContentStamp.Saves > before.Saves, "Setting the mark saves the model");
+
+        // Not the mark of another model that was opened since
+        modelService.SetCloudSync("/repo/Other.sln", mark with { UserPartVersion = "version 2" });
+        Assert.Equal(mark, AssertOk(modelService.GetCurrentModelDto()).CloudSync);
+
+        // A parse of the model keeps it
+        AssertOk(await modelService.RefreshAsync());
+        Assert.Equal(mark, AssertOk(modelService.GetCurrentModelDto()).CloudSync);
+
+        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
+        AssertOk(await modelService.LoadAsync(Path));
+        Assert.Equal(mark, AssertOk(modelService.GetCurrentModelDto()).CloudSync);
+
+        // Nothing saved (deleted here), or a saved model that cannot be read: parsed anew
+        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(new Error("no saved model"));
+        AssertOk(await modelService.LoadAsync(Path));
+        Assert.Null(AssertOk(modelService.GetCurrentModelDto()).CloudSync);
     }
 
     // The structure hash of the cloud sync is made again when this stamp moves: not for the
@@ -380,84 +314,11 @@ public class ModelServiceSavedModelTests
         Assert.NotEqual(structure, modelService.StructureStamp);
 
         structure = modelService.StructureStamp;
-        Assert.NotNull(modelService.MarkSynced(modelService.ContentStamp));
+        modelService.SetCloudSync(Path, new CloudSyncMark("account", "snapshot", "version", "", ""));
         Assert.Equal(structure, modelService.StructureStamp);
 
         AssertOk(await modelService.RefreshAsync());
         Assert.NotEqual(structure, modelService.StructureStamp);
-    }
-
-    [Fact]
-    public async Task LoadAsync_ShouldKeepTheMarkOfTheSavedModel()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved with { HasUserEdits = true });
-        AssertOk(await modelService.LoadAsync(Path));
-        Assert.True(modelService.HasUserEdits);
-
-        // Saved before the mark existed: not known
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved with { HasUserEdits = null });
-        AssertOk(await modelService.LoadAsync(Path));
-        Assert.Null(modelService.HasUserEdits);
-    }
-
-    [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldLeaveNoEditsToSync()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-        AssertOk(await modelService.LoadAsync(Path));
-        modelService.TriggerSave();
-
-        ModelDto cloudCopy = saved with { HasUserEdits = null };
-        AssertOk(await modelService.ReplaceCurrentModelAsync(Path, cloudCopy, isUsersChoice: true));
-
-        Assert.False(modelService.HasUserEdits);
-    }
-
-    // An automatic pull is decided on a model the user has not edited. An edit made while the
-    // copy was on its way is not replaced by it: the next sync check shows the conflict.
-    [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldReplaceNothing_WhenTheUserEditedMeanwhile()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-        AssertOk(await modelService.LoadAsync(Path));
-        modelService.TriggerSave();
-        persistenceService.Invocations.Clear();
-
-        AssertError(await modelService.ReplaceCurrentModelAsync(Path, saved, isUsersChoice: false));
-
-        Assert.True(modelService.HasUserEdits);
-        persistenceService.Verify(p => p.WriteAsync(Path, It.IsAny<ModelDto>()), Times.Never);
-    }
-
-    // ... also one made while the copy was written: the copy is in the saved file by then, so
-    // the model is saved again (the edit's own save may have come before the copy).
-    [Fact]
-    public async Task ReplaceCurrentModelAsync_ShouldSaveTheModelAgain_WhenTheUserEditedWhileTheCopyWasWritten()
-    {
-        ModelDto saved = await ParseAndLayOutAsync();
-        persistenceService.Setup(p => p.ReadAsync(Path)).ReturnsAsync(saved);
-        using var modelService = CreateModelService(new ModelMgr(new StateMgr()));
-        AssertOk(await modelService.LoadAsync(Path));
-        await parsed.Task.WaitAsync(Timeout);
-        AssertOk(await modelService.RefreshAsync());
-        persistenceService
-            .Setup(p => p.WriteAsync(Path, It.Is<ModelDto>(m => m.HasUserEdits == false)))
-            .Callback(modelService.TriggerSave)
-            .ReturnsAsync(Result.Ok);
-        long savesBefore = modelService.ContentStamp.Saves;
-
-        AssertError(await modelService.ReplaceCurrentModelAsync(Path, saved, isUsersChoice: false));
-
-        Assert.True(modelService.HasUserEdits);
-        // The edit's save request, and one more after the copy was written
-        Assert.Equal(savesBefore + 2, modelService.ContentStamp.Saves);
     }
 
     void VerifyParses(Times times) =>
@@ -483,6 +344,9 @@ public class ModelServiceSavedModelTests
         return AssertOk(modelService.GetCurrentModelDto());
     }
 
-    static string ContentHash(ModelService modelService) =>
-        CloudModelSerializer.GetContentHash(AssertOk(modelService.GetCurrentModelDto()));
+    // The model's saved form but for the view, which is each device's own
+    static string Content(ModelDto model) =>
+        System.Text.Json.JsonSerializer.Serialize(model with { Zoom = 0, Offset = Pos.None, ViewRect = Rect.None });
+
+    static string Content(ModelService modelService) => Content(AssertOk(modelService.GetCurrentModelDto()));
 }

@@ -2,305 +2,551 @@ using Dependinator.UI.Diagrams;
 using Dependinator.UI.Modeling;
 using Dependinator.UI.Modeling.Dtos;
 using Dependinator.UI.Modeling.Models;
+using Dependinator.UI.Modeling.Sharing;
 using Dependinator.UI.Shared;
 using Dependinator.UI.Shared.CloudSync;
-using Dependinator.UI.Shared.Types;
 using Shared;
 
 namespace Dependinator.UI.Tests.Shared;
 
+// The sync of a model with its cloud copy, tried with devices that share one cloud (FakeCloud):
+// a device that parses the model (VS Code) and devices that only show it (the browser app).
 public class AppCloudSyncServiceTests
 {
+    const string ModelPath = FakeCloud.DefaultModelPath;
+    const string Core = "App.Core";
+    const string Api = "App.Api";
+    const string Web = "App.Web";
+
     [Fact]
-    public async Task GetCloudSyncState_ShouldReturnHasRemoteChanges_WhenCloudCopyChangedSinceLastSync()
+    public async Task Sync_ShouldSendTheSnapshotAndTheUsersPart_WhenTheCloudHasNoModel()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        string syncedHash = CloudModelSerializer.GetContentHash(syncedModel);
-        CloudSyncModelState syncState = new() { Baseline = new CloudSyncBaseline(syncedHash, syncedHash) };
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        AppCloudSyncService sut = CreateSut(modelPath, syncedModel, syncState, [cloudModel]);
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
 
-        await sut.RefreshSyncStateAsync();
+        await device.Sut.RefreshSyncStateAsync();
+        Assert.Equal(CloudSyncState.HasLocalChanges, device.Sut.GetCloudSyncState());
+        Assert.False(device.Sut.IsCurrentModelSynced);
+        AssertOk(await device.Sut.SyncNowAsync());
 
-        Assert.Equal(CloudSyncState.HasRemoteChanges, sut.GetCloudSyncState());
-        Assert.False(sut.HasLocalChangesSinceLastSync);
-        Assert.True(sut.HasRemoteChangesSinceLastSync);
+        Assert.Equal(1, cloud.SnapshotPushes);
+        Assert.Equal(1, cloud.UserPartPushes);
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Equal(CloudSyncState.IsSynced, device.Sut.GetCloudSyncState());
+        Assert.True(device.Sut.IsCurrentModelSynced);
+        Assert.Equal(0, device.ModelChanges);
     }
 
     [Fact]
-    public async Task HasLoadedCloudModels_ShouldTurnTrue_OnceTheModelListHasBeenRead()
+    public async Task Sync_ShouldSendOnlyTheUsersPart_WhenTheUserEdited()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("synced");
-        string hash = CloudModelSerializer.GetContentHash(model);
-        CloudSyncModelState syncState = new() { Baseline = new CloudSyncBaseline(hash, hash) };
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, model);
-        AppCloudSyncService sut = CreateSut(modelPath, model, syncState, [cloudModel]);
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+        cloud.UserPartPulls = 0;
 
-        // Before the first refresh nothing is known: a share link to a cloud model has to wait.
-        Assert.False(sut.HasLoadedCloudModels);
-        Assert.Empty(sut.CloudModels);
+        device.SetAlias(Core, "The core");
+        await device.Sut.RefreshSyncStateAsync();
+        Assert.Equal(CloudSyncState.HasLocalChanges, device.Sut.GetCloudSyncState());
+        AssertOk(await device.Sut.SyncNowAsync());
 
-        await sut.RefreshSyncStateAsync();
-
-        Assert.True(sut.HasLoadedCloudModels);
-        Assert.Single(sut.CloudModels);
+        Assert.Equal(1, cloud.SnapshotPushes);
+        Assert.Equal(2, cloud.UserPartPushes);
+        Assert.Equal(0, cloud.UserPartPulls); // The cloud's part is the one this device stored
+        Assert.Equal(0, device.ModelChanges); // The model is not loaded anew for its own edit
+        Assert.Equal(CloudSyncState.IsSynced, device.Sut.GetCloudSyncState());
     }
 
     [Fact]
-    public async Task GetCloudSyncState_ShouldReturnHasConflicts_WhenLocalAndCloudChangedSinceLastSync()
+    public async Task Sync_ShouldDoNothing_WhenNothingChanged()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        string syncedHash = CloudModelSerializer.GetContentHash(syncedModel);
-        CloudSyncModelState syncState = new() { Baseline = new CloudSyncBaseline(syncedHash, syncedHash) };
-        ModelDto localModel = CreateModelDto("local");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        AppCloudSyncService sut = CreateSut(modelPath, localModel, syncState, [cloudModel]);
-        await sut.RefreshSyncStateAsync();
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+        cloud.UserPartPulls = 0;
+        long stamp = device.Stamp;
 
-        Assert.Equal(CloudSyncState.HasConflicts, sut.GetCloudSyncState());
-        Assert.True(sut.HasLocalChangesSinceLastSync);
-        Assert.True(sut.HasRemoteChangesSinceLastSync);
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(
+            (1, 1, 0, 0),
+            (cloud.SnapshotPushes, cloud.UserPartPushes, cloud.SnapshotPulls, cloud.UserPartPulls)
+        );
+        Assert.Equal(stamp, device.Stamp);
+    }
+
+    // The browser app takes the model from the cloud, and what is edited there reaches VS Code
+    [Fact]
+    public async Task Sync_ShouldGiveBothDevicesBothEdits_WhenEachEditedAnotherThing()
+    {
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+
+        vsCode.SetAlias(Core, "The core");
+        browser.SetAlias(Api, "The API");
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        await browser.Sut.RefreshSyncStateAsync();
+        Assert.True(browser.Sut.HasLocalChangesSinceLastSync);
+        Assert.True(browser.Sut.HasRemoteChangesSinceLastSync);
+        AssertOk(await browser.Sut.SyncNowAsync());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (browser.AliasOf(Core), browser.AliasOf(Api)));
+        Assert.Equal(("The core", "The API"), (vsCode.AliasOf(Core), vsCode.AliasOf(Api)));
+        Assert.Equal(1, cloud.SnapshotPushes);
+        Assert.Equal(0, cloud.SnapshotPulls); // But for the one that opened the model
+        Assert.Equal(["Updated this model with changes from another device."], browser.Infos);
+        Assert.Equal(CloudSyncState.IsSynced, vsCode.Sut.GetCloudSyncState());
+        Assert.Equal(CloudSyncState.IsSynced, browser.Sut.GetCloudSyncState());
     }
 
     [Fact]
-    public async Task GetCloudSyncState_ShouldReturnHasRemoteChanges_WhenCloudCopyIsMissingSinceLastSync()
+    public async Task Sync_ShouldKeepTheEditSyncedLast_WhenBothEditedTheSameThing()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        string syncedHash = CloudModelSerializer.GetContentHash(syncedModel);
-        CloudSyncModelState syncState = new() { Baseline = new CloudSyncBaseline(syncedHash, syncedHash) };
-        AppCloudSyncService sut = CreateSut(modelPath, syncedModel, syncState, cloudModels: []);
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
 
-        await sut.RefreshSyncStateAsync();
+        vsCode.SetAlias(Core, "From VS Code");
+        browser.SetAlias(Core, "From the browser");
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        AssertOk(await browser.Sut.SyncNowAsync());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
 
-        Assert.Equal(CloudSyncState.HasRemoteChanges, sut.GetCloudSyncState());
-        Assert.False(sut.HasLocalChangesSinceLastSync);
-        Assert.True(sut.HasRemoteChangesSinceLastSync);
+        Assert.Equal("From the browser", browser.AliasOf(Core));
+        Assert.Equal("From the browser", vsCode.AliasOf(Core));
     }
 
     [Fact]
-    public async Task RefreshSyncStateAsync_ShouldNotHashTheModelAgain_WhileItsContentIsUnchanged()
+    public async Task Sync_ShouldRemoveOnTheOtherDevice_WhatWasRemovedOnOne()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("synced");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, model);
-        SutContext context = CreateSutContext(modelPath, model, CreateSyncStateFromModel(model), [cloudModel]);
-        context.ModelService.SetupGet(x => x.ContentStamp).Returns(Stamp(modelPath, saves: 7));
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        vsCode.SetAlias(Core, "The core");
+        vsCode.SetAlias(Api, "The API");
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        Assert.Equal("The core", browser.AliasOf(Core));
 
-        // Panning and zooming refresh the sync state but leave the content version
-        await context.Sut.RefreshSyncStateAsync();
-        await context.Sut.RefreshSyncStateAsync();
-        await context.Sut.RefreshSyncStateAsync();
+        browser.SetAlias(Core, null);
+        AssertOk(await browser.Sut.SyncNowAsync());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
 
-        context.ModelService.Verify(x => x.GetCurrentModelDto(), Times.Once);
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
+        Assert.Equal((null, "The API"), (vsCode.AliasOf(Core), vsCode.AliasOf(Api)));
     }
 
+    // A parse changes what the model is made of: the device that parsed sends the snapshot, a
+    // device that shows the model takes it and keeps what the user set
     [Fact]
-    public async Task RefreshSyncStateAsync_ShouldSeeALocalChange_WhenTheContentStampChanged()
+    public async Task Sync_ShouldSendTheSnapshotOfANewParse_WhichADeviceThatShowsTheModelTakes()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("synced");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, model);
-        SutContext context = CreateSutContext(modelPath, model, CreateSyncStateFromModel(model), [cloudModel]);
-        var stamp = Stamp(modelPath, saves: 1);
-        context.ModelService.SetupGet(x => x.ContentStamp).Returns(() => stamp);
-        await context.Sut.RefreshSyncStateAsync();
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        browser.SetAlias(Core, "The core");
 
-        // An edit changes the content and requests a save
-        context.ModelService.Setup(x => x.GetCurrentModelDto()).Returns(CreateModelDto("edited"));
-        await context.Sut.RefreshSyncStateAsync();
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState()); // Same stamp
-        stamp = stamp with { Saves = stamp.Saves + 1 };
-        await context.Sut.RefreshSyncStateAsync();
+        vsCode.Parse([Core, Api, Web]);
+        await vsCode.Sut.RefreshSyncStateAsync();
+        Assert.Equal(CloudSyncState.HasLocalChanges, vsCode.Sut.GetCloudSyncState());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        await browser.Sut.RefreshSyncStateAsync();
+        Assert.True(browser.Sut.HasRemoteChangesSinceLastSync);
+        AssertOk(await browser.Sut.SyncNowAsync());
 
-        Assert.Equal(CloudSyncState.HasLocalChanges, context.Sut.GetCloudSyncState());
+        Assert.Equal(2, cloud.SnapshotPushes);
+        Assert.True(browser.HasNode(Web));
+        Assert.Equal("The core", browser.AliasOf(Core));
+        Assert.Equal(CloudSyncState.IsSynced, browser.Sut.GetCloudSyncState());
+
+        // ... and the device that shows it never sends it back
+        AssertOk(await browser.Sut.SyncNowAsync());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Assert.Equal(2, cloud.SnapshotPushes);
+        Assert.Equal("The core", vsCode.AliasOf(Core));
     }
 
+    // Two devices that parse other code (two branches) each send their parse once, and do not
+    // take the other's: sent over each other again and again, the cloud copy never came to rest
     [Fact]
-    public async Task SyncUpAsync_ShouldLeaveTheCheckedHashOnThePushedContent()
+    public async Task Sync_ShouldSendAParseOnce_WhenAnotherDeviceParsesOtherCode()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("synced");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, model);
-        SutContext context = CreateSutContext(modelPath, model, CreateSyncStateFromModel(model), [cloudModel]);
-        var stamp = Stamp(modelPath, saves: 1);
-        context.ModelService.SetupGet(x => x.ContentStamp).Returns(() => stamp);
-        await context.Sut.RefreshSyncStateAsync();
+        FakeCloud cloud = new();
+        Device first = new(cloud, isParsedHere: true);
+        Device second = new(cloud, isParsedHere: true);
+        second.Parse([Core, Api, Web]);
 
-        // The content changed since the last check, and the push sends the changed content
-        ModelDto edited = CreateModelDto("edited");
-        context.ModelService.Setup(x => x.GetCurrentModelDto()).Returns(edited);
-        CloudModelMetadata pushed = CreateCloudModelMetadata(modelPath, edited);
-        context.CloudSyncService.Setup(x => x.PushAsync(It.IsAny<string>(), It.IsAny<ModelDto>())).ReturnsAsync(pushed);
-        context.CloudSyncService.Setup(x => x.ListAsync()).ReturnsAsync(new CloudModelList([pushed]));
-        context
-            .CloudSyncStateService.Setup(x =>
-                x.RecordPushAsync(modelPath, pushed, It.IsAny<string>(), It.IsAny<string>())
-            )
-            .Callback<string, CloudModelMetadata, string, string>(
-                (_, metadata, localHash, _) =>
-                    context
-                        .CloudSyncStateService.Setup(x => x.GetAsync(modelPath))
-                        .ReturnsAsync(new CloudSyncModelState() { Baseline = new(localHash, metadata.ContentHash) })
-            )
-            .Returns(Task.CompletedTask);
-        AssertOk(await context.Sut.SyncUpAsync());
-        await context.Sut.RefreshSyncStateAsync();
+        for (int i = 0; i < 3; i++)
+        {
+            AssertOk(await first.Sut.SyncNowAsync());
+            AssertOk(await second.Sut.SyncNowAsync());
+        }
 
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
+        Assert.Equal(2, cloud.SnapshotPushes);
+        Assert.Equal(0, cloud.SnapshotPulls);
+        Assert.False(first.HasNode(Web));
+        Assert.True(second.HasNode(Web));
+        Assert.Equal(CloudSyncState.IsSynced, first.Sut.GetCloudSyncState());
+        Assert.Equal(CloudSyncState.IsSynced, second.Sut.GetCloudSyncState());
     }
 
-    static ModelContentStamp Stamp(string modelPath, long saves) => new(modelPath, saves);
-
+    // What the user set for code that this device does not have (another branch) stays in the
+    // cloud for the devices that have it
     [Fact]
-    public async Task AutoSync_ShouldNotPushOrPull_WhenConflictExists()
+    public async Task Sync_ShouldKeepWhatIsSetForCodeThisDeviceDoesNotHave()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto localModel = CreateModelDto("local");
-        string syncedHash = CloudModelSerializer.GetContentHash(syncedModel);
-        CloudSyncModelState syncState = new() { Baseline = new CloudSyncBaseline(syncedHash, syncedHash) };
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, localModel, syncState, [cloudModel], CreateFastTimings());
+        FakeCloud cloud = new();
+        Device second = new(cloud, isParsedHere: true);
+        second.Parse([Core, Api, Web]);
+        second.SetAlias(Web, "The web");
+        AssertOk(await second.Sut.SyncNowAsync());
+        Device first = new(cloud, isParsedHere: true);
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await Task.Delay(50);
+        first.SetAlias(Core, "The core");
+        AssertOk(await first.Sut.SyncNowAsync());
+        first.SetAlias(Api, "The API");
+        AssertOk(await first.Sut.SyncNowAsync());
+        AssertOk(await second.Sut.SyncNowAsync());
 
-        context.CloudSyncService.Verify(x => x.PushAsync(It.IsAny<string>(), It.IsAny<ModelDto>()), Times.Never);
-        context.CloudSyncService.Verify(x => x.PullAsync(It.IsAny<string>()), Times.Never);
+        Assert.Contains("The web", cloud.UserPart!.Layout);
+        Assert.Equal(
+            ("The core", "The API", "The web"),
+            (second.AliasOf(Core), second.AliasOf(Api), second.AliasOf(Web))
+        );
     }
 
+    // A new device (a codespace), a model deleted here and parsed anew, a saved model that
+    // could not be read: the model has no mark of a sync, and its emptiness is not an edit
+    // that removes what the cloud has.
     [Fact]
-    public async Task AutoSync_ShouldPush_WhenOnlyLocalChanged()
+    public async Task Sync_ShouldTakeTheCloudsPart_WhenTheModelWasParsedAnew()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto localModel = CreateModelDto("local");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, localModel, syncState, [cloudModel], CreateFastTimings());
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        vsCode.SetAlias(Core, "The core");
+        AssertOk(await vsCode.Sut.SyncNowAsync());
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
+        Device codespace = new(cloud, isParsedHere: true);
+        codespace.SetAlias(Api, "Set before the first sync");
+        await codespace.Sut.RefreshSyncStateAsync();
+        Assert.False(codespace.Sut.IsCurrentModelSynced);
+        AssertOk(await codespace.Sut.SyncNowAsync());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
 
-        Assert.True(context.Counters.PushCalls > 0);
-        Assert.Equal(0, context.Counters.PullCalls);
+        Assert.Equal(("The core", "Set before the first sync"), (codespace.AliasOf(Core), codespace.AliasOf(Api)));
+        Assert.Equal(("The core", "Set before the first sync"), (vsCode.AliasOf(Core), vsCode.AliasOf(Api)));
+        Assert.Equal(1, cloud.SnapshotPushes); // The same code: the same snapshot
+        Assert.True(codespace.Sut.IsCurrentModelSynced);
     }
 
-    [Fact]
-    public async Task AutoSync_ShouldPush_WhenCloudCopyIsMissingSinceLastSync()
+    // The first sync after the update: the cloud's copy was made by a version that kept the
+    // user's part in the model alone. What that copy says is the cloud's side, on a device
+    // that takes its snapshot and on one that sends its own over it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sync_ShouldTakeTheUsersPartOfACloudCopyMadeWithoutOne(bool isParsedHere)
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        SutContext context = CreateSutContext(
-            modelPath,
-            syncedModel,
-            syncState,
-            cloudModels: [],
-            timings: CreateFastTimings()
+        FakeCloud cloud = new();
+        Device other = new(new FakeCloud(), isParsedHere: true);
+        other.SetAlias(Core, "Newer, in the cloud");
+        cloud.StoreSnapshotOnly(other.Model);
+
+        Device device = new(cloud, isParsedHere);
+        device.SetAlias(Core, "Older, saved here");
+        device.SetAlias(Api, "Only here");
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(("Newer, in the cloud", "Only here"), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.Contains("Newer, in the cloud", cloud.UserPart!.Layout);
+        Assert.Contains("Only here", cloud.UserPart.Layout);
+        Assert.Equal(0, cloud.SnapshotPushes); // The same code
+    }
+
+    // A preview of the app with the released service: its snapshots and marks are not what
+    // the released apps expect, so it sends nothing until the service has the user's part
+    [Fact]
+    public async Task Sync_ShouldSendNothing_WhenTheServiceIsFromBeforeTheUsersPart()
+    {
+        FakeCloud cloud = new() { IsOldService = true };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+
+        Error error = AssertError(await device.Sut.SyncNowAsync());
+
+        Assert.Contains("older than this app", error.Message);
+        Assert.Equal((0, 0), (cloud.SnapshotPushes, cloud.UserPartPushes));
+        Assert.Null(device.Model.CloudSync);
+    }
+
+    // What is in the model in the middle of a parse is not the model: sent as a snapshot it
+    // lacked the nodes to come, and what the cloud says of those looked removed here
+    [Fact]
+    public async Task Sync_ShouldWait_WhileTheModelIsBeingParsed()
+    {
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true) { IsBeingParsed = true };
+
+        AssertOk(await device.Sut.SyncNowAsync());
+        Assert.Equal((0, 0), (cloud.SnapshotPushes, cloud.UserPartPulls));
+
+        device.IsBeingParsed = false;
+        AssertOk(await device.Sut.SyncNowAsync());
+        Assert.Equal(1, cloud.SnapshotPushes);
+    }
+
+    // The cloud's model is deleted on another device while this one sends its part: a part
+    // that is gone says nothing, which is not that everything was removed
+    [Fact]
+    public async Task Sync_ShouldKeepTheUsersPart_WhenTheCloudModelIsDeletedMeanwhile()
+    {
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        device.SetAlias(Api, "The API");
+        cloud.OnUserPartPush = () =>
+        {
+            cloud.Delete();
+            cloud.OnUserPartPush = null;
+            return Task.CompletedTask;
+        };
+        AssertOk(await device.Sut.SyncNowAsync());
+        Assert.NotEqual(CloudSyncState.IsSynced, device.Sut.GetCloudSyncState());
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.NotNull(cloud.Snapshot);
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Contains("The API", cloud.UserPart.Layout);
+        Assert.Equal(CloudSyncState.IsSynced, device.Sut.GetCloudSyncState());
+    }
+
+    // A sync that stored the user's part and could not send the snapshot of a new parse: the
+    // edits made until the next one are edits, not differences from a cloud copy to give way to
+    [Fact]
+    public async Task Sync_ShouldKeepLaterEdits_WhenTheSnapshotCouldNotBeSent()
+    {
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        device.Parse([Core, Api, Web]);
+        device.SetAlias(Core, "The core");
+        cloud.PushError = new Error("Push failed.");
+        AssertError(await device.Sut.SyncNowAsync());
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+
+        device.SetAlias(Core, "Renamed since");
+        cloud.PushError = null;
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal("Renamed since", device.AliasOf(Core));
+        Assert.Contains("Renamed since", cloud.UserPart!.Layout);
+        Assert.Contains(cloud.Snapshot!.Model.Nodes, n => n.Name == Web);
+        Assert.Equal(0, device.ModelChanges);
+    }
+
+    // The first sync sent the snapshot and failed before the user's part was stored: the
+    // next one reads the part from that snapshot, this device's own, which must not win over
+    // what was edited since
+    [Fact]
+    public async Task Sync_ShouldKeepLaterEdits_WhenTheFirstSyncStoredOnlyTheSnapshot()
+    {
+        FakeCloud cloud = new() { UserPartPushError = new Error("Not stored.") };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+        device.SetAlias(Api, "The API");
+        AssertError(await device.Sut.SyncNowAsync());
+        Assert.NotNull(cloud.Snapshot);
+
+        device.SetAlias(Core, "Renamed since");
+        device.SetAlias(Api, null);
+        cloud.UserPartPushError = null;
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(("Renamed since", null), (device.AliasOf(Core), device.AliasOf(Api)));
+        Assert.Contains("Renamed since", cloud.UserPart!.Layout);
+        Assert.DoesNotContain("The API", cloud.UserPart.Layout);
+    }
+
+    // Two devices sync a model the cloud does not have at the same moment: the later one
+    // meets the other's part when it sends its own, and what only it has is added
+    [Fact]
+    public async Task Sync_ShouldKeepBothDevicesParts_WhenBothSyncForTheFirstTimeAtOnce()
+    {
+        FakeCloud cloud = new();
+        Device first = new(cloud, isParsedHere: true);
+        Device second = new(cloud, isParsedHere: true);
+        first.SetAlias(Core, "The core");
+        second.SetAlias(Api, "The API");
+        cloud.OnUserPartPull = () =>
+        {
+            cloud.OnUserPartPull = null;
+            AssertOk(second.Sut.SyncNowAsync().GetAwaiter().GetResult());
+        };
+
+        AssertOk(await first.Sut.SyncNowAsync());
+        AssertOk(await second.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (first.AliasOf(Core), first.AliasOf(Api)));
+        Assert.Equal(("The core", "The API"), (second.AliasOf(Core), second.AliasOf(Api)));
+    }
+
+    // Nothing of a model is left in the cloud when its first snapshot cannot be sent: a part
+    // without a snapshot is in no list, and nobody could delete it
+    [Fact]
+    public async Task Sync_ShouldStoreNoUsersPart_WhenTheFirstSnapshotCouldNotBeSent()
+    {
+        FakeCloud cloud = new() { PushError = new Error("Push failed.") };
+        Device device = new(cloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+
+        AssertError(await device.Sut.SyncNowAsync());
+
+        Assert.Null(cloud.UserPart);
+        Assert.Null(device.Model.CloudSync);
+    }
+
+    // Signed in with another account, the model's mark is of another cloud copy: merged from
+    // it, all that copy had and this account's copy has not would be removed here
+    [Fact]
+    public async Task Sync_ShouldNotGoByAMarkOfAnotherAccount()
+    {
+        FakeCloud firstCloud = new();
+        Device device = new(firstCloud, isParsedHere: true);
+        device.SetAlias(Core, "The core");
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        FakeCloud secondCloud = new() { User = new CloudUserInfo("user-2", "second@example.com") };
+        Device other = new(secondCloud, isParsedHere: true);
+        other.SetAlias(Api, "The API");
+        AssertOk(await other.Sut.SyncNowAsync());
+        Device signedInAnew = new(secondCloud, isParsedHere: true, device.Model);
+        AssertOk(await signedInAnew.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (signedInAnew.AliasOf(Core), signedInAnew.AliasOf(Api)));
+    }
+
+    // The cloud is asked while the user goes on. An edit made meanwhile is not replaced by
+    // what was merged without it: the model is left, and the next sync merges the edit too.
+    [Fact]
+    public async Task Sync_ShouldLeaveAModelThatWasEditedMeanwhile_AndMergeTheEditNextTime()
+    {
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        vsCode.SetAlias(Core, "The core");
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+
+        cloud.OnUserPartPull = () => browser.SetAlias(Api, "Edited meanwhile");
+        AssertOk(await browser.Sut.SyncNowAsync());
+
+        Assert.Equal((null, "Edited meanwhile"), (browser.AliasOf(Core), browser.AliasOf(Api)));
+        await browser.Sut.RefreshSyncStateAsync();
+        Assert.NotEqual(CloudSyncState.IsSynced, browser.Sut.GetCloudSyncState());
+
+        cloud.OnUserPartPull = null;
+        AssertOk(await browser.Sut.SyncNowAsync());
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "Edited meanwhile"), (browser.AliasOf(Core), browser.AliasOf(Api)));
+        Assert.Equal(("The core", "Edited meanwhile"), (vsCode.AliasOf(Core), vsCode.AliasOf(Api)));
+    }
+
+    // Two devices send at the same moment: the cloud stores the first, and the second merges
+    // with it and sends again
+    [Fact]
+    public async Task Sync_ShouldMergeAgain_WhenAnotherDeviceStoredItsPartFirst()
+    {
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        vsCode.SetAlias(Core, "The core");
+        browser.SetAlias(Api, "The API");
+
+        bool isFirst = true;
+        cloud.OnUserPartPush = () =>
+        {
+            if (!isFirst)
+                return Task.CompletedTask;
+            isFirst = false;
+            return vsCode.Sut.SyncNowAsync();
+        };
+        AssertOk(await browser.Sut.SyncNowAsync());
+
+        Assert.Equal(("The core", "The API"), (browser.AliasOf(Core), browser.AliasOf(Api)));
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Contains("The API", cloud.UserPart.Layout);
+    }
+
+    // A cloud copy that is gone (deleted from another device) is made again from this
+    // device's model
+    [Fact]
+    public async Task Sync_ShouldSendTheModelAgain_WhenItsCloudCopyIsGone()
+    {
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: false);
+        device.SetAlias(Core, "The core");
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        AssertOk(await cloud.DeleteAsync(ModelPath));
+        await device.Sut.RefreshSyncStateAsync();
+        Assert.Equal(CloudSyncState.HasLocalChanges, device.Sut.GetCloudSyncState());
+        AssertOk(await device.Sut.SyncNowAsync());
+
+        Assert.Equal(2, cloud.SnapshotPushes);
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Equal("The core", device.AliasOf(Core));
+    }
+
+    // A cloud model from before the two parts has its rules and layout in the snapshot only
+    [Fact]
+    public async Task LoadCloudModelAsync_ShouldSendTheUsersPart_OfAModelStoredWithoutOne()
+    {
+        FakeCloud cloud = new();
+        cloud.StoreSnapshotOnly(
+            Device.ModelOf([Core, Api]) with
+            {
+                Nodes =
+                [
+                    .. Device.ModelOf([Core, Api]).Nodes.Select(n => n.Name == Core ? n with { Alias = "Old" } : n),
+                ],
+            }
         );
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        Assert.Equal("Old", browser.AliasOf(Core));
+        AssertOk(await browser.Sut.SyncNowAsync());
 
-        Assert.True(context.Counters.PushCalls > 0);
-        Assert.Equal(0, context.Counters.PullCalls);
+        Assert.Contains("Old", cloud.UserPart!.Layout);
+        Assert.Equal(0, cloud.SnapshotPushes);
+        Assert.Equal(CloudSyncState.IsSynced, browser.Sut.GetCloudSyncState());
     }
 
     [Fact]
-    public async Task AutoSync_ShouldPull_WhenOnlyRemoteChanged()
+    public async Task AutoSync_ShouldSync_WhenTheUiChanged()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel], CreateFastTimings());
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true, timings: CreateFastTimings());
+        device.SetAlias(Core, "The core");
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PullCalls > 0);
+        device.ApplicationEvents.TriggerUIStateChanged();
 
-        Assert.True(context.Counters.PullCalls > 0);
-        Assert.Equal(0, context.Counters.PushCalls);
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldNotPushOrPull_WhenNoBaselineAndLocalAndCloudDiffer()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto localModel = CreateModelDto("local");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(
-            modelPath,
-            localModel,
-            syncState: null,
-            cloudModels: [cloudModel],
-            timings: CreateFastTimings()
-        );
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await Task.Delay(50);
-
-        Assert.Equal(0, context.Counters.PullCalls);
-        Assert.Equal(0, context.Counters.PushCalls);
-        Assert.Equal(CloudSyncState.HasConflicts, context.Sut.GetCloudSyncState());
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldStaySynced_WhenNoBaselineAndLocalAndCloudMatch()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto sharedModel = CreateModelDto("shared");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, sharedModel);
-        SutContext context = CreateSutContext(
-            modelPath,
-            sharedModel,
-            syncState: null,
-            cloudModels: [cloudModel],
-            timings: CreateFastTimings()
-        );
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await Task.Delay(50);
-
-        Assert.Equal(0, context.Counters.PullCalls);
-        Assert.Equal(0, context.Counters.PushCalls);
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldPush_WhenNoLocalBaselineAndNoCloudModelExists()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto localModel = CreateModelDto("local");
-        SutContext context = CreateSutContext(
-            modelPath,
-            localModel,
-            syncState: null,
-            cloudModels: [],
-            timings: CreateFastTimings()
-        );
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
-
-        Assert.True(context.Counters.PushCalls > 0);
-        Assert.Equal(0, context.Counters.PullCalls);
+        await WaitUntilAsync(() => cloud.UserPartPushes > 0);
+        await WaitUntilAsync(() => device.Sut.GetCloudSyncState() == CloudSyncState.IsSynced);
     }
 
     [Fact]
     public async Task AutoSync_ShouldThrottleAttempts_ByConfiguredMinimumInterval()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto localModel = CreateModelDto("local");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
         AppCloudSyncTimings timings = new(
             ActiveRefreshInterval: TimeSpan.FromMilliseconds(5),
             AutoSyncMinInterval: TimeSpan.FromMinutes(5),
@@ -310,30 +556,26 @@ public class AppCloudSyncServiceTests
         // The clock is controlled by the test so the throttle window cannot expire behind its
         // back on a slow machine; refreshes still run on real (short) timers.
         DateTimeOffset currentUtc = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        SutContext context = CreateSutContext(modelPath, localModel, syncState, [cloudModel], timings, () =>
-            currentUtc
-        );
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true, timings: timings, utcNow: () => currentUtc);
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
-        int firstPushCount = context.Counters.PushCalls;
+        device.ApplicationEvents.TriggerUIStateChanged();
+        await WaitUntilAsync(() => cloud.UserPartPushes > 0);
+        int firstPushCount = cloud.UserPartPushes;
 
-        context.ApplicationEvents.TriggerUIStateChanged();
+        device.SetAlias(Core, "The core");
+        device.ApplicationEvents.TriggerUIStateChanged();
         await Task.Delay(100);
-        Assert.Equal(firstPushCount, context.Counters.PushCalls);
+        Assert.Equal(firstPushCount, cloud.UserPartPushes);
 
         currentUtc += timings.AutoSyncMinInterval;
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > firstPushCount);
+        device.ApplicationEvents.TriggerUIStateChanged();
+        await WaitUntilAsync(() => cloud.UserPartPushes > firstPushCount);
     }
 
     [Fact]
     public async Task AutoSync_ShouldRunIdleChecks_ForConfiguredWindowThenStop()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
         AppCloudSyncTimings timings = new(
             ActiveRefreshInterval: TimeSpan.FromMilliseconds(5),
             AutoSyncMinInterval: TimeSpan.FromHours(1),
@@ -346,17 +588,12 @@ public class AppCloudSyncServiceTests
         // cannot expire until the test moves the clock, while the checks themselves still run on
         // real (short) timers.
         DateTimeOffset currentUtc = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel], timings, () =>
-            currentUtc
-        );
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true, timings: timings, utcNow: () => currentUtc);
+        int listCallsAfterInitialize = cloud.ListCalls;
 
-        int listCallsAfterInitialize = context.Counters.ListCalls;
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(
-            () => context.Counters.ListCalls >= listCallsAfterInitialize + 3,
-            timeoutMilliseconds: 2000
-        );
+        device.ApplicationEvents.TriggerUIStateChanged();
+        await WaitUntilAsync(() => cloud.ListCalls >= listCallsAfterInitialize + 3, timeoutMilliseconds: 2000);
 
         // Past the deadline the loop stops at its next iteration without queuing another check;
         // one check whose delay was already running may still land. On a loaded CI machine it
@@ -364,754 +601,590 @@ public class AppCloudSyncServiceTests
         // instead of 3, Nov 2026). So wait for the checks to go quiet instead: a loop that never
         // stopped would keep checking every 20 ms and never be quiet for ten intervals.
         currentUtc += timings.MaxIdleRefreshDuration + TimeSpan.FromMilliseconds(1);
-        await WaitUntilQuietAsync(() => context.Counters.ListCalls, quietMilliseconds: 200);
+        await WaitUntilQuietAsync(() => cloud.ListCalls, quietMilliseconds: 200);
     }
 
     [Fact]
     public async Task BackgroundSyncError_ShouldOnlyNotifyFirstFailurePerMessage()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto localModel = CreateModelDto("local");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
         AppCloudSyncTimings timings = new(
             ActiveRefreshInterval: TimeSpan.FromMilliseconds(5),
             AutoSyncMinInterval: TimeSpan.FromMilliseconds(10),
             IdleRefreshInterval: TimeSpan.FromHours(1),
             MaxIdleRefreshDuration: TimeSpan.Zero
         );
-        SutContext context = CreateSutContext(modelPath, localModel, syncState, [cloudModel], timings);
+        FakeCloud cloud = new() { PushError = new Error("Push failed.") };
+        Device device = new(cloud, isParsedHere: true, timings: timings);
         List<string> errorMessages = [];
-        context.Sut.BackgroundSyncError += message => errorMessages.Add(message);
-        context
-            .CloudSyncService.Setup(x => x.PushAsync(It.IsAny<string>(), It.IsAny<ModelDto>()))
-            .Callback(() => context.Counters.PushCalls++)
-            .ReturnsAsync(new Error("Push failed."));
+        device.Sut.BackgroundSyncError += message => errorMessages.Add(message);
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
+        device.ApplicationEvents.TriggerUIStateChanged();
+        await WaitUntilAsync(() => cloud.SnapshotPushes > 0);
 
         await Task.Delay(25);
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 1);
+        device.ApplicationEvents.TriggerUIStateChanged();
+        await WaitUntilAsync(() => cloud.SnapshotPushes > 1);
 
         Assert.Single(errorMessages);
         Assert.Equal("Push failed.", errorMessages[0]);
     }
 
+    // The sync of a model was on its way when the user opened another one: nothing of it is
+    // loaded into that model, and there is nothing to tell the user
+    [Fact]
+    public async Task Sync_ShouldNotReportAnError_WhenAnotherModelWasOpenedMeanwhile()
+    {
+        FakeCloud cloud = new();
+        Device vsCode = new(cloud, isParsedHere: true);
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        vsCode.SetAlias(Core, "The core");
+        AssertOk(await vsCode.Sut.SyncNowAsync());
+
+        cloud.OnUserPartPull = () => browser.OpenedPath = "/models/other.sln";
+        AssertOk(await browser.Sut.SyncNowAsync());
+
+        Assert.Equal(0, browser.ModelChanges);
+    }
+
+    [Fact]
+    public async Task HasLoadedCloudModels_ShouldTurnTrue_OnceTheModelListHasBeenRead()
+    {
+        FakeCloud cloud = new();
+        AssertOk(await new Device(cloud, isParsedHere: true).Sut.SyncNowAsync());
+        Device device = new(cloud, isParsedHere: true);
+
+        // Before the first refresh nothing is known: a share link to a cloud model has to wait.
+        Assert.False(device.Sut.HasLoadedCloudModels);
+        Assert.Empty(device.Sut.CloudModels);
+
+        await device.Sut.RefreshSyncStateAsync();
+
+        Assert.True(device.Sut.HasLoadedCloudModels);
+        Assert.Single(device.Sut.CloudModels);
+    }
+
     [Fact]
     public async Task LogoutAsync_ShouldClearSyncSnapshot()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        string syncedHash = CloudModelSerializer.GetContentHash(syncedModel);
-        CloudSyncModelState syncState = new() { Baseline = new CloudSyncBaseline(syncedHash, syncedHash) };
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, CreateModelDto("local"), syncState, [cloudModel]);
-        context
-            .CloudSyncService.Setup(x => x.LogoutAsync())
-            .ReturnsAsync(new CloudAuthState(IsAvailable: true, IsAuthenticated: false, User: null));
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+        device.SetAlias(Core, "The core");
+        await device.Sut.RefreshSyncStateAsync();
 
-        Result result = await context.Sut.LogoutAsync();
+        AssertOk(await device.Sut.LogoutAsync());
 
-        AssertOk(result);
-        Assert.Null(context.Sut.SyncState);
-
-        Assert.False(context.Sut.HasLocalChangesSinceLastSync);
-        Assert.False(context.Sut.HasRemoteChangesSinceLastSync);
-        Assert.Empty(context.Sut.CloudModels);
-        Assert.Equal(CloudSyncState.NotAuthenticated, context.Sut.GetCloudSyncState());
-    }
-
-    [Fact]
-    public async Task SyncDownAsync_ShouldStaySynced_WhenLoadedLocalHashDiffersFromRemoteHash()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto localLoadedModel = CreateModelDto("local-loaded");
-        ModelDto remotePulledModel = CreateModelDto("remote-pulled");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("stale-remote-list"));
-        SutContext context = CreateSutContext(modelPath, localLoadedModel, syncState: null, cloudModels: [cloudModel]);
-
-        context.CloudSyncService.Setup(x => x.PullAsync(modelPath)).ReturnsAsync(Pulled(remotePulledModel));
-
-        Result<SyncDownOutcome> syncDownResult = await context.Sut.SyncDownAsync();
-
-        Assert.IsType<ModelInfo>(AssertOk(syncDownResult).Value);
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
-        Assert.False(context.Sut.HasLocalChangesSinceLastSync);
-        Assert.False(context.Sut.HasRemoteChangesSinceLastSync);
-    }
-
-    // The cloud's hash of a model is the pushing app's, which another app version makes
-    // differently: a baseline made here from the pulled model made the cloud copy look changed
-    // right after the pull, and it was pulled again and again.
-    [Fact]
-    public async Task SyncDownAsync_ShouldStaySynced_WhenTheCloudHashIsNotTheOneMadeHere()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("model");
-        string cloudHash = "hash-of-another-app-version";
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, model) with { ContentHash = cloudHash };
-        SutContext context = CreateSutContext(modelPath, model, syncState: null, cloudModels: [cloudModel]);
-        CloudSyncModelState? recorded = null;
-        context.CloudSyncStateService.Setup(x => x.GetAsync(modelPath)).ReturnsAsync(() => recorded);
-        context
-            .CloudSyncStateService.Setup(x => x.RecordPullAsync(modelPath, It.IsAny<string>(), It.IsAny<string>()))
-            .Callback<string, string, string>(
-                (_, local, remote) => recorded = new() { Baseline = new CloudSyncBaseline(local, remote) }
-            )
-            .Returns(Task.CompletedTask);
-        context.CloudSyncService.Setup(x => x.PullAsync(modelPath)).ReturnsAsync(new PulledModel(model, cloudHash));
-
-        AssertOk(await context.Sut.SyncDownAsync());
-        AssertOk(await context.Sut.RefreshSyncStateAsync());
-
-        Assert.Equal(cloudHash, recorded?.Baseline?.RemoteContentHash);
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
-    }
-
-    [Fact]
-    public async Task SyncDownAsync_ShouldUploadLocalModel_WhenNoRemoteModelExists()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto localModel = CreateModelDto("local");
-        SutContext context = CreateSutContext(modelPath, localModel, syncState: null, cloudModels: []);
-        Result<PulledModel> noRemoteModel = new NotFoundError("No remote model");
-        context
-            .CloudSyncService.Setup(x => x.PullAsync(modelPath))
-            .Callback(() => context.Counters.PullCalls++)
-            .ReturnsAsync(noRemoteModel);
-
-        Result<SyncDownOutcome> syncDownResult = await context.Sut.SyncDownAsync();
-
-        Assert.IsType<UploadedLocalModel>(AssertOk(syncDownResult).Value);
-        Assert.True(context.Counters.PushCalls > 0);
-        context.ModelService.Verify(
-            x => x.ReplaceCurrentModelAsync(It.IsAny<string>(), It.IsAny<ModelDto>(), It.IsAny<bool>()),
-            Times.Never
-        );
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldUploadLocalModel_WhenPullFindsNoRemoteModel()
-    {
-        // The cloud model list still contains the model, but the remote copy is gone by the
-        // time the auto-sync pull runs; recovery should push instead of reporting an error.
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel], CreateFastTimings());
-        Result<PulledModel> noRemoteModel = new NotFoundError("No remote model");
-        context
-            .CloudSyncService.Setup(x => x.PullAsync(It.IsAny<string>()))
-            .Callback(() => context.Counters.PullCalls++)
-            .ReturnsAsync(noRemoteModel);
-        List<string> errorMessages = [];
-        context.Sut.BackgroundSyncError += message => errorMessages.Add(message);
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
-
-        Assert.True(context.Counters.PullCalls > 0);
-        Assert.Empty(errorMessages);
+        Assert.False(device.Sut.IsCurrentModelSynced);
+        Assert.False(device.Sut.HasLocalChangesSinceLastSync);
+        Assert.False(device.Sut.HasRemoteChangesSinceLastSync);
+        Assert.Empty(device.Sut.CloudModels);
+        Assert.Equal(CloudSyncState.NotAuthenticated, device.Sut.GetCloudSyncState());
     }
 
     [Fact]
     public async Task IsConnecting_ShouldBeTrueUntilInitialAuthResolves()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        AppCloudSyncService sut = CreateSut(modelPath, syncedModel, syncState, [cloudModel]);
+        Device device = new(new FakeCloud(), isParsedHere: true);
 
-        Assert.True(sut.IsConnecting);
+        Assert.True(device.Sut.IsConnecting);
 
-        await sut.RefreshSyncStateAsync();
+        await device.Sut.RefreshSyncStateAsync();
 
-        Assert.False(sut.IsConnecting);
+        Assert.False(device.Sut.IsConnecting);
     }
 
     [Fact]
     public async Task IsConnecting_ShouldBecomeFalse_EvenWhenAuthStateCallFails()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, cloudModels: []);
-        context.CloudSyncService.Setup(x => x.GetAuthStateAsync()).ReturnsAsync(new Error("auth failed"));
+        Device device = new(new FakeCloud { AuthError = new Error("auth failed") }, isParsedHere: true);
 
-        Assert.True(context.Sut.IsConnecting);
+        Assert.True(device.Sut.IsConnecting);
 
-        await context.Sut.RefreshSyncStateAsync();
+        await device.Sut.RefreshSyncStateAsync();
 
-        Assert.False(context.Sut.IsConnecting);
+        Assert.False(device.Sut.IsConnecting);
     }
 
     [Fact]
-    public async Task DeleteCurrentCloudModel_ShouldClearBaselineAndCloudModelList()
+    public async Task DeleteCurrentCloudModel_ShouldClearTheMarkAndTheCloudModelList()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel]);
-        context.CloudSyncService.Setup(x => x.DeleteAsync(modelPath)).ReturnsAsync(Result.Ok);
-        context.CloudSyncStateService.Setup(x => x.ClearAsync(modelPath)).Returns(Task.CompletedTask);
-        await context.Sut.RefreshSyncStateAsync();
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+        Assert.NotNull(device.Model.CloudSync);
 
-        Result result = await context.Sut.DeleteCurrentCloudModelAsync();
+        AssertOk(await device.Sut.DeleteCurrentCloudModelAsync());
 
-        AssertOk(result);
-        context.CloudSyncService.Verify(x => x.DeleteAsync(modelPath), Times.Once);
-        context.CloudSyncStateService.Verify(x => x.ClearAsync(modelPath), Times.Once);
-        Assert.Empty(context.Sut.CloudModels);
-        Assert.False(context.Sut.HasRemoteChangesSinceLastSync);
+        Assert.Null(cloud.Snapshot);
+        Assert.Null(cloud.UserPart);
+        Assert.Null(device.Model.CloudSync);
+        Assert.Empty(device.Sut.CloudModels);
+        Assert.False(device.Sut.HasRemoteChangesSinceLastSync);
     }
 
     [Fact]
     public async Task DeleteCurrentCloudModel_ShouldReturnError_WhenTransportFails()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel]);
-        context.CloudSyncService.Setup(x => x.DeleteAsync(modelPath)).ReturnsAsync(new Error("delete failed"));
-        await context.Sut.RefreshSyncStateAsync();
+        FakeCloud cloud = new();
+        Device device = new(cloud, isParsedHere: true);
+        AssertOk(await device.Sut.SyncNowAsync());
+        cloud.DeleteError = new Error("delete failed");
 
-        Result result = await context.Sut.DeleteCurrentCloudModelAsync();
+        var error = AssertError(await device.Sut.DeleteCurrentCloudModelAsync());
 
-        var error = AssertError(result);
         Assert.Contains("delete failed", error.Message);
-        context.CloudSyncStateService.Verify(x => x.ClearAsync(It.IsAny<string>()), Times.Never);
-        Assert.Single(context.Sut.CloudModels);
-    }
-
-    // The parse that follows opening a saved model asks for this first (ICloudCopyCheck)
-    [Fact]
-    public async Task PullNewerAsync_ShouldPull_WhenOnlyTheCloudCopyChanged()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel]);
-
-        Assert.True(await context.Sut.PullNewerAsync(modelPath));
-
-        Assert.Equal(1, context.Counters.PullCalls);
-        Assert.Equal(0, context.Counters.PushCalls);
+        Assert.NotNull(device.Model.CloudSync);
+        Assert.Single(device.Sut.CloudModels);
     }
 
     [Fact]
-    public async Task PullNewerAsync_ShouldNotPull_WhenTheCloudCopyIsUnchanged()
+    public async Task Sync_ShouldStampTheSnapshotAndTheEditsWithTheBranch()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel]);
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "abc1234def") };
+        code.SetAlias(Core, "The core");
+        AssertOk(await code.Sut.SyncNowAsync());
 
-        Assert.False(await context.Sut.PullNewerAsync(modelPath));
+        Assert.Equal(new ParsedFromDto("main", "abc1234def"), cloud.Snapshot!.Model.ParsedFrom);
+        Assert.Equal("main", cloud.UserPart!.Branch);
+        Assert.Null(code.Sut.ShownSnapshotSource); // Parsed here: the code itself says
 
-        Assert.Equal(1, context.Counters.ListCalls);
-        Assert.Equal(0, context.Counters.PullCalls);
+        // A device that shows the snapshot says what its picture is of, and its edits are of
+        // that branch
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        await viewer.Sut.RefreshSyncStateAsync();
+        Assert.Equal(new ParsedFromDto("main", "abc1234def"), viewer.Sut.ShownSnapshotSource);
+
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        Assert.Equal("main", cloud.UserPart!.Branch);
+        Assert.Contains("The api", cloud.UserPart.Layout);
     }
 
-    // Both sides changed is the user's to resolve: nothing is pulled over the local changes
+    // The stamp is what a viewer's edits are said to be of: sent again though the code of the
+    // two branches is the same.
     [Fact]
-    public async Task PullNewerAsync_ShouldNotPull_WhenTheModelChangedHereToo()
+    public async Task Sync_ShouldSendTheSnapshotAgain_WhenTheBranchChanged()
     {
-        string modelPath = "/models/sample.model";
-        CloudSyncModelState syncState = CreateSyncStateFromModel(CreateModelDto("synced"));
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, CreateModelDto("local"), syncState, [cloudModel]);
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(1, cloud.SnapshotPushes);
 
-        Assert.False(await context.Sut.PullNewerAsync(modelPath));
+        code.Head = new("main", "222"); // A new commit of the same structure is no new snapshot
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(1, cloud.SnapshotPushes);
 
-        Assert.Equal(0, context.Counters.PullCalls);
-        Assert.Equal(CloudSyncState.HasConflicts, context.Sut.GetCloudSyncState());
-    }
+        code.Head = new("feature", "222");
+        AssertOk(await code.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
 
-    // A model that was never synced here has no newer cloud copy to wait for: no network call
-    // holds its parse back.
-    [Fact]
-    public async Task PullNewerAsync_ShouldNotAskTheCloud_WhenTheModelWasNeverSynced()
-    {
-        string modelPath = "/models/sample.model";
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, CreateModelDto("local"), syncState: null, [cloudModel]);
-
-        Assert.False(await context.Sut.PullNewerAsync(modelPath));
-
-        Assert.Equal(0, context.Counters.ListCalls);
-        context.CloudSyncService.Verify(x => x.GetAuthStateAsync(), Times.Never);
+        Assert.Equal(2, cloud.SnapshotPushes);
+        Assert.Equal(new ParsedFromDto("feature", "222"), cloud.Snapshot!.Model.ParsedFrom);
     }
 
     [Fact]
-    public async Task PullNewerAsync_ShouldGiveUp_WhenTheCloudIsSlow()
+    public async Task Sync_ShouldLeaveEditsOfAnotherBranchWaiting_WhenTheDiagramIsSharedInTheRepo()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        AppCloudSyncTimings timings = CreateFastTimings() with { StartCheckTimeout = TimeSpan.FromMilliseconds(20) };
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [], timings);
-        TaskCompletionSource<Result<CloudModelList>> list = new();
-        context.CloudSyncService.Setup(x => x.ListAsync()).Returns(list.Task);
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
 
-        Assert.False(await context.Sut.PullNewerAsync(modelPath).WaitAsync(TimeSpan.FromSeconds(5)));
+        // The repo is on another branch by the time the edit arrives
+        code.Head = new("feature", "111");
+        code.SetAlias(Core, "The core");
+        int pushes = cloud.UserPartPushes + cloud.SnapshotPushes;
+        AssertOk(await code.Sut.SyncNowAsync());
 
-        Assert.Equal(0, context.Counters.PullCalls);
+        Assert.Equal(new WaitingEdits("main", "feature", cloud.UserPart!.Version), code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+        Assert.Equal(pushes, cloud.UserPartPushes + cloud.SnapshotPushes); // Nothing is synced meanwhile
+        Assert.Single(code.Infos, info => info.Contains("'main'"));
+
+        // Asked once, and the cloud is not read again for the same edits
+        cloud.UserPartPulls = 0;
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(0, cloud.UserPartPulls);
+        Assert.Single(code.Infos);
+
+        // Taken here: merged with this device's own edit, and now edits of this branch
+        AssertOk(await code.Sut.TakeWaitingEditsAsync());
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+        Assert.Contains("The core", cloud.UserPart!.Layout);
+        Assert.Equal("feature", cloud.UserPart.Branch);
+
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Null(code.Sut.WaitingEdits);
     }
 
-    // Opening a model also starts the usual check (a UI state change). When that one is done,
-    // the model is checked: the parse does not ask the cloud a second time.
     [Fact]
-    public async Task PullNewerAsync_ShouldNotCheckAgain_WhenTheModelWasJustChecked()
+    public async Task Sync_ShouldTakeWaitingEdits_WhenTheRepoIsBackOnTheirBranch()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel], CreateFastTimings());
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.ListCalls > 0);
-        await WaitUntilQuietAsync(() => context.Counters.ListCalls, quietMilliseconds: 100);
-        int listCalls = context.Counters.ListCalls;
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
 
-        Assert.False(await context.Sut.PullNewerAsync(modelPath));
+        code.Head = new("main", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
 
-        Assert.Equal(listCalls, context.Counters.ListCalls);
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
     }
 
-    // The pull of a model the user just left (it was on its way when they opened this one) is
-    // not a pull of this one: its own parse must still be made.
+    // A branch switch that changes neither code nor diagram is told by VS Code (.git/HEAD):
+    // the check it starts takes the edits that waited for the branch, without the user syncing
     [Fact]
-    public async Task PullNewerAsync_ShouldNotCountThePullOfAnotherModel()
+    public async Task CheckNow_ShouldTakeWaitingEdits_WhenTheRepoIsBackOnTheirBranch()
     {
-        string leftPath = "/models/left.model";
-        string openedPath = "/models/opened.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(leftPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(leftPath, syncedModel, syncState, [cloudModel], CreateFastTimings());
-        context.CloudSyncStateService.Setup(x => x.GetAsync(openedPath)).ReturnsAsync(syncState);
-        TaskCompletionSource<Result<CloudModelList>> list = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        context
-            .CloudSyncService.Setup(x => x.ListAsync())
-            .Callback(() => context.Counters.ListCalls++)
-            .Returns(list.Task);
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
 
-        // The check of the left model is waiting for the cloud when the other model asks
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.ListCalls > 0);
-        Task<bool> pullNewer = context.Sut.PullNewerAsync(openedPath);
-        list.SetResult(new CloudModelList([cloudModel]));
+        code.Head = new("main", "111");
+        code.Sut.CheckNow();
+        for (int i = 0; i < 100 && code.Sut.WaitingEdits is not null; i++)
+            await Task.Delay(20);
 
-        Assert.False(await pullNewer.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Equal(1, context.Counters.PullCalls);
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
     }
 
-    // A version before Nov 23 2026 saved layout flags that a load now clears: the loaded model
-    // differs from the saved (and synced) one, and nobody changed it.
+    // The same code on another branch is the same structure: the branch is in the snapshot's
+    // hash, so a device that shows it takes it again and says the new branch.
     [Fact]
-    public async Task AcceptLoadChangeAsync_ShouldMoveTheBaselineToTheLoadedModel_WhenTheSavedModelWasSynced()
+    public async Task Sync_ShouldTellAViewerTheNewBranch_WhenOnlyTheBranchChanged()
     {
-        string modelPath = "/models/sample.model";
-        ModelDto savedModel = CreateModelDto("saved");
-        ModelDto loadedModel = CreateModelDto("loaded");
-        CloudSyncModelState syncState = new()
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        await viewer.Sut.RefreshSyncStateAsync();
+        Assert.Equal(CloudSyncState.HasRemoteChanges, viewer.Sut.GetCloudSyncState());
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        await viewer.Sut.RefreshSyncStateAsync();
+
+        Assert.Equal(new ParsedFromDto("feature", "111"), viewer.Sut.ShownSnapshotSource);
+        Assert.Equal(CloudSyncState.IsSynced, viewer.Sut.GetCloudSyncState());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        Assert.Equal("feature", cloud.UserPart!.Branch);
+
+        // And the device with the code is in sync with what it sent
+        await code.Sut.RefreshSyncStateAsync();
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(2, cloud.SnapshotPushes);
+    }
+
+    // A head that cannot be read is not "in no repo", and a detached head (a rebase) is no
+    // other branch: waiting edits are not let through, and the snapshot keeps its stamp.
+    [Fact]
+    public async Task Sync_ShouldKeepEditsWaiting_WhenTheHeadCannotBeReadOrIsDetached()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
+        int snapshotPushes = cloud.SnapshotPushes;
+
+        code.HeadError = new Error("The repo's branch could not be read.");
+        AssertError(await code.Sut.SyncNowAsync());
+        Assert.NotNull(code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+
+        code.HeadError = null;
+        code.Head = new("", "222");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.NotNull(code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+        Assert.Equal(snapshotPushes, cloud.SnapshotPushes);
+    }
+
+    // A checked out tag or commit is code of no branch (a rebase is read as its branch,
+    // where the head is read): said so, and not as the branch the repo was on before.
+    [Fact]
+    public async Task Sync_ShouldStampTheSnapshotWithNoBranch_WhenTheHeadIsDetached()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        code.Head = new("", "222");
+        code.SetAlias(Core, "The core");
+        AssertOk(await code.Sut.SyncNowAsync());
+
+        Assert.Equal(new ParsedFromDto("", "222"), cloud.Snapshot!.Model.ParsedFrom);
+        // The part keeps the branch it had: without one, a device on another branch would
+        // take its edits without a question
+        Assert.Equal("main", cloud.UserPart!.Branch);
+        Assert.Contains("The core", cloud.UserPart.Layout);
+    }
+
+    // A detached head is on no branch: edits of a branch are not written into whatever is
+    // checked out there, whether they waited before or arrive now.
+    [Fact]
+    public async Task Sync_ShouldLeaveEditsOfABranchWaiting_WhenTheHeadIsDetached()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("", "222");
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(new WaitingEdits("main", "", cloud.UserPart!.Version), code.Sut.WaitingEdits);
+
+        // One more edit there: a new version of the part, which waits as well
+        viewer.SetAlias(Core, "The core");
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Equal(new WaitingEdits("main", "", cloud.UserPart!.Version), code.Sut.WaitingEdits);
+        Assert.Null(code.AliasOf(Api));
+
+        code.Head = new("main", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
+        Assert.Equal("The core", code.AliasOf(Core));
+    }
+
+    // The cloud keeps a snapshot's hash where only plain letters go
+    [Fact]
+    public void GetSnapshotHash_ShouldBePlainLetters_WhateverTheBranchIsNamed()
+    {
+        string plain = CloudModelSerializer.GetSnapshotHash("abc", null);
+        string main = CloudModelSerializer.GetSnapshotHash("abc", "main");
+        string other = CloudModelSerializer.GetSnapshotHash("abc", "feature/ändra-layout");
+
+        Assert.Equal("abc", plain);
+        Assert.NotEqual(main, other);
+        Assert.All([main, other], hash => Assert.All(hash, c => Assert.True(char.IsAsciiHexDigit(c))));
+    }
+
+    // Another device stores edits of another branch at the moment this one sends its own:
+    // what the cloud answers with is held back like a part that was read.
+    [Fact]
+    public async Task Sync_ShouldLeaveEditsOfAnotherBranchWaiting_WhenTheyAreStoredWhileThisDeviceSends()
+    {
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111"), IsShared = true };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+
+        code.Head = new("feature", "111");
+        code.SetAlias(Core, "The core");
+        bool isStored = false;
+        cloud.OnUserPartPush = async () =>
         {
-            Baseline = new(CloudModelSerializer.GetContentHash(savedModel), "cloud-hash"),
+            if (isStored)
+                return;
+            isStored = true;
+            viewer.SetAlias(Api, "The api");
+            AssertOk(await viewer.Sut.SyncNowAsync());
         };
-        SutContext context = CreateSutContext(modelPath, loadedModel, syncState, []);
+        AssertOk(await code.Sut.SyncNowAsync());
 
-        await context.Sut.AcceptLoadChangeAsync(modelPath, savedModel);
-
-        string loadedHash = CloudModelSerializer.GetContentHash(loadedModel);
-        context.CloudSyncStateService.Verify(x => x.RecordLocalAsync(modelPath, loadedHash), Times.Once);
+        Assert.Equal("main", code.Sut.WaitingEdits?.Branch);
+        Assert.Null(code.AliasOf(Api));
+        Assert.DoesNotContain("The core", cloud.UserPart!.Layout);
     }
 
-    // A saved model that had changed since the last sync still has: the baseline stays
+    // A personal diagram is one for all branches on a device, and nothing is written to the
+    // repo: edits are taken as they come.
     [Fact]
-    public async Task AcceptLoadChangeAsync_ShouldLeaveTheBaseline_WhenTheSavedModelWasNotTheSyncedOne()
+    public async Task Sync_ShouldTakeEditsOfAnotherBranch_WhenTheDiagramIsNotSharedInTheRepo()
     {
-        string modelPath = "/models/sample.model";
-        CloudSyncModelState syncState = CreateSyncStateFromModel(CreateModelDto("synced"));
-        SutContext context = CreateSutContext(modelPath, CreateModelDto("loaded"), syncState, []);
+        FakeCloud cloud = new();
+        Device code = new(cloud, isParsedHere: true) { Head = new("main", "111") };
+        AssertOk(await code.Sut.SyncNowAsync());
+        Device viewer = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await viewer.Sut.SyncNowAsync());
+        viewer.SetAlias(Api, "The api");
+        AssertOk(await viewer.Sut.SyncNowAsync());
 
-        await context.Sut.AcceptLoadChangeAsync(modelPath, CreateModelDto("saved"));
+        code.Head = new("feature", "111");
+        AssertOk(await code.Sut.SyncNowAsync());
 
-        context.CloudSyncStateService.Verify(
-            x => x.RecordLocalAsync(It.IsAny<string>(), It.IsAny<string>()),
-            Times.Never
-        );
+        Assert.Null(code.Sut.WaitingEdits);
+        Assert.Equal("The api", code.AliasOf(Api));
     }
 
-    // A model with no saved copy on this device (deleted here only) has nothing synced here:
-    // its new parse is compared with the cloud copy as a model that never was synced.
-    [Fact]
-    public async Task ForgetSyncedCopyAsync_ShouldDropTheBaseline_WhenThereIsOne()
+    // A device with the model open: the model as its saved form, which the test edits and
+    // parses and the sync changes as ModelService does.
+    sealed class Device
     {
-        string modelPath = "/models/sample.model";
-        CloudSyncModelState syncState = CreateSyncStateFromModel(CreateModelDto("synced"));
-        SutContext context = CreateSutContext(modelPath, CreateModelDto("parsed"), syncState, []);
+        long stamp;
 
-        await context.Sut.ForgetSyncedCopyAsync(modelPath);
-        context.CloudSyncStateService.Verify(x => x.ClearAsync(modelPath), Times.Once);
-
-        // Nothing to drop, nothing written (every first open of a model comes here)
-        await context.Sut.ForgetSyncedCopyAsync("/models/other.model");
-        context.CloudSyncStateService.Verify(x => x.ClearAsync("/models/other.model"), Times.Never);
-    }
-
-    // The user opened another model while the newer copy was on its way: the pull is dropped
-    // (ReplaceCurrentModelAsync refuses it), which is nothing to report.
-    [Fact]
-    public async Task AutoSync_ShouldNotReportAnError_WhenAnotherModelWasOpenedDuringThePull()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel], CreateFastTimings());
-        List<string> errorMessages = [];
-        context.Sut.BackgroundSyncError += errorMessages.Add;
-        context
-            .CloudSyncService.Setup(x => x.PullAsync(modelPath))
-            .Callback(() =>
-            {
-                context.Counters.PullCalls++;
-                context.ModelMgr.SetupGet(x => x.ModelPath).Returns("/models/other.model");
-            })
-            .ReturnsAsync(Pulled(syncedModel));
-        context
-            .ModelService.Setup(x => x.ReplaceCurrentModelAsync(modelPath, It.IsAny<ModelDto>(), It.IsAny<bool>()))
-            .ReturnsAsync(new Error("No longer the open model"));
-
-        Assert.False(await context.Sut.PullNewerAsync(modelPath));
-
-        Assert.Equal(1, context.Counters.PullCalls);
-        Assert.Empty(errorMessages);
-    }
-
-    // The user edited the model while the newer copy was on its way: the pull is dropped
-    // (ReplaceCurrentModelAsync refuses it) without a word, the next check shows the conflict.
-    [Fact]
-    public async Task AutoSync_ShouldNotReportAnError_WhenTheModelWasEditedDuringThePull()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(modelPath, syncedModel, syncState, [cloudModel], CreateFastTimings());
-        List<string> errorMessages = [];
-        context.Sut.BackgroundSyncError += errorMessages.Add;
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(false);
-        context
-            .ModelService.Setup(x => x.ReplaceCurrentModelAsync(modelPath, It.IsAny<ModelDto>(), false))
-            .Callback(() => context.ModelService.SetupGet(x => x.HasUserEdits).Returns(true))
-            .ReturnsAsync(new Error("Edited while its cloud copy was fetched"));
-
-        Assert.False(await context.Sut.PullNewerAsync(modelPath));
-
-        Assert.Equal(1, context.Counters.PullCalls);
-        Assert.Empty(errorMessages);
-    }
-
-    // Only the user's own edits can be in conflict with the cloud copy (Model.HasUserEdits):
-    // what a parse or a layout made of the model here gives way to the newer copy.
-    [Fact]
-    public async Task AutoSync_ShouldPull_WhenBothSidesChangedButTheUserEditedNothing()
-    {
-        string modelPath = "/models/sample.model";
-        CloudSyncModelState syncState = CreateSyncStateFromModel(CreateModelDto("synced"));
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(
-            modelPath,
-            CreateModelDto("parsed again"),
-            syncState,
-            [cloudModel],
-            CreateFastTimings()
-        );
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(false);
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PullCalls > 0);
-
-        Assert.Equal(0, context.Counters.PushCalls);
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldNotPushOrPull_WhenBothSidesChangedAndTheUserEdited()
-    {
-        string modelPath = "/models/sample.model";
-        CloudSyncModelState syncState = CreateSyncStateFromModel(CreateModelDto("synced"));
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(
-            modelPath,
-            CreateModelDto("edited"),
-            syncState,
-            [cloudModel],
-            CreateFastTimings()
-        );
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(true);
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.ListCalls > 0);
-        await Task.Delay(50);
-
-        Assert.Equal(0, context.Counters.PullCalls);
-        Assert.Equal(0, context.Counters.PushCalls);
-        Assert.Equal(CloudSyncState.HasConflicts, context.Sut.GetCloudSyncState());
-    }
-
-    // A new codespace, or cleared site data: the model parsed here from scratch and the cloud
-    // copy with the user's layout differ, and nothing says which changed. A fresh parse has
-    // nothing of the user's, so the cloud copy is taken.
-    [Fact]
-    public async Task AutoSync_ShouldPull_WhenNeverSyncedHereAndTheModelIsAFreshParse()
-    {
-        string modelPath = "/models/sample.model";
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, CreateModelDto("remote"));
-        SutContext context = CreateSutContext(
-            modelPath,
-            CreateModelDto("fresh parse"),
-            syncState: null,
-            [cloudModel],
-            CreateFastTimings()
-        );
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(false);
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PullCalls > 0);
-
-        Assert.Equal(0, context.Counters.PushCalls);
-    }
-
-    // A layout made while looking around, or the parse of unchanged code after pulling another
-    // device's copy: the model differs from the last sync, but is made of what this device
-    // pushed last. Pushed again, two devices on different code would push in turns for good.
-    [Fact]
-    public async Task AutoSync_ShouldNotPush_WhenOnlyTheLayoutChangedAndTheUserEditedNothing()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto laidOutModel = CreateModelDto("laid out");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        syncState.PushedStructureHash = CloudModelSerializer.GetStructureHash(laidOutModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, laidOutModel, syncState, [cloudModel], CreateFastTimings());
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(false);
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.ListCalls > 0);
-        await Task.Delay(50);
-
-        Assert.Equal(0, context.Counters.PushCalls);
-        Assert.Equal(CloudSyncState.IsSynced, context.Sut.GetCloudSyncState());
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldPush_WhenAParseMadeSomethingNewOfTheModel()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto parsedModel = CreateModelDto("parsed") with
+        public Device(
+            FakeCloud cloud,
+            bool isParsedHere,
+            ModelDto? model = null,
+            AppCloudSyncTimings? timings = null,
+            Func<DateTimeOffset>? utcNow = null
+        )
         {
-            Nodes =
-            [
-                new NodeDto
-                {
-                    Name = "New",
-                    ParentName = "",
-                    Type = "Type",
-                },
-            ],
-        };
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        syncState.PushedStructureHash = CloudModelSerializer.GetStructureHash(syncedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, parsedModel, syncState, [cloudModel], CreateFastTimings());
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(false);
+            Model = model ?? ModelOf([Core, Api]);
+            Mock<IModelService> modelService = new();
+            Mock<IModelMgr> modelMgr = new();
+            Mock<ICanvasService> canvasService = new();
+            modelMgr.SetupGet(x => x.ModelPath).Returns(() => OpenedPath);
+            modelService.Setup(x => x.GetCurrentModelDto()).Returns(() => Model);
+            modelService.SetupGet(x => x.ContentStamp).Returns(() => new ModelContentStamp(OpenedPath, stamp));
+            modelService.SetupGet(x => x.StructureStamp).Returns(() => new ModelContentStamp(OpenedPath, stamp));
+            modelService.Setup(x => x.IsParsedHere(It.IsAny<string>())).Returns(isParsedHere);
+            modelService.SetupGet(x => x.IsBeingParsed).Returns(() => IsBeingParsed);
+            modelService
+                .Setup(x => x.GetRepoHeadAsync(It.IsAny<string>()))
+                .ReturnsAsync(() => HeadError is { } error ? error : Head);
+            modelService
+                .SetupGet(x => x.Sharing)
+                .Returns(() => new SharingState(IsShared ? SharingStatus.Shared : SharingStatus.NotShared));
+            modelService
+                .Setup(x => x.SetCloudSync(ModelPath, It.IsAny<CloudSyncMark?>()))
+                .Callback(
+                    (string _, CloudSyncMark? mark) =>
+                    {
+                        if (Model.CloudSync != mark)
+                            Set(Model with { CloudSync = mark });
+                    }
+                );
+            modelService
+                .Setup(x => x.ChangeCurrentModelAsync(It.IsAny<string>(), It.IsAny<Func<ModelDto, ModelDto?>>()))
+                .Returns(
+                    (string path, Func<ModelDto, ModelDto?> change) =>
+                    {
+                        if (path != OpenedPath)
+                            return Task.FromResult<Result<bool>>(new Error("No longer the open model"));
+                        if (change(Model) is not ModelDto changed)
+                            return Task.FromResult<Result<bool>>(false);
+                        ModelChanges++;
+                        Set(changed);
+                        return Task.FromResult<Result<bool>>(true);
+                    }
+                );
+            modelService
+                .Setup(x => x.WriteModelAsync(ModelPath, It.IsAny<ModelDto>()))
+                .Callback((string _, ModelDto written) => Set(written))
+                .ReturnsAsync(Result.Ok);
+            canvasService.Setup(x => x.LoadAsync(It.IsAny<string>(), It.IsAny<bool?>())).Returns(Task.CompletedTask);
 
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
-
-        context.CloudSyncStateService.Verify(x =>
-            x.RecordPushAsync(
-                modelPath,
-                It.IsAny<CloudModelMetadata>(),
-                It.IsAny<string>(),
-                CloudModelSerializer.GetStructureHash(parsedModel)
-            )
-        );
-    }
-
-    [Fact]
-    public async Task AutoSync_ShouldPush_WhenTheUserEditedTheLayoutOnly()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto syncedModel = CreateModelDto("synced");
-        ModelDto editedModel = CreateModelDto("edited");
-        CloudSyncModelState syncState = CreateSyncStateFromModel(syncedModel);
-        syncState.PushedStructureHash = CloudModelSerializer.GetStructureHash(editedModel);
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, syncedModel);
-        SutContext context = CreateSutContext(modelPath, editedModel, syncState, [cloudModel], CreateFastTimings());
-        context.ModelService.SetupGet(x => x.HasUserEdits).Returns(true);
-
-        context.ApplicationEvents.TriggerUIStateChanged();
-        await WaitUntilAsync(() => context.Counters.PushCalls > 0);
-    }
-
-    // After a push the model has no edits left to sync, unless it was edited meanwhile (the
-    // model service checks the stamp).
-    [Fact]
-    public async Task SyncUpAsync_ShouldMarkTheModelSynced_AsItWasWhenPushed()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("edited");
-        SutContext context = CreateSutContext(modelPath, model, syncState: null, cloudModels: []);
-        var stamp = Stamp(modelPath, saves: 7);
-        context.ModelService.SetupGet(x => x.ContentStamp).Returns(stamp);
-
-        AssertOk(await context.Sut.SyncUpAsync());
-
-        context.ModelService.Verify(x => x.MarkSynced(stamp), Times.Once);
-    }
-
-    // A model saved before the mark existed does not say whether the user edited it. When it
-    // is the same as at its last sync, it has nothing left to sync either way.
-    [Fact]
-    public async Task RefreshSyncStateAsync_ShouldMarkTheModelSynced_WhenItIsUnchangedSinceTheLastSync()
-    {
-        string modelPath = "/models/sample.model";
-        ModelDto model = CreateModelDto("synced");
-        CloudModelMetadata cloudModel = CreateCloudModelMetadata(modelPath, model);
-        SutContext context = CreateSutContext(modelPath, model, CreateSyncStateFromModel(model), [cloudModel]);
-
-        AssertOk(await context.Sut.RefreshSyncStateAsync());
-
-        context.ModelService.Verify(x => x.MarkSynced(It.IsAny<ModelContentStamp>()), Times.Once);
-    }
-
-    static PulledModel Pulled(ModelDto model) => new(model, CloudModelSerializer.GetContentHash(model));
-
-    static AppCloudSyncService CreateSut(
-        string modelPath,
-        ModelDto currentModelDto,
-        CloudSyncModelState? syncState,
-        IReadOnlyList<CloudModelMetadata> cloudModels,
-        AppCloudSyncTimings? timings = null
-    )
-    {
-        return CreateSutContext(modelPath, currentModelDto, syncState, cloudModels, timings).Sut;
-    }
-
-    static SutContext CreateSutContext(
-        string modelPath,
-        ModelDto currentModelDto,
-        CloudSyncModelState? syncState,
-        IReadOnlyList<CloudModelMetadata> cloudModels,
-        AppCloudSyncTimings? timings = null,
-        Func<DateTimeOffset>? utcNowProvider = null
-    )
-    {
-        Mock<ICanvasService> canvasService = new();
-        Mock<ICloudSyncService> cloudSyncService = new();
-        Mock<ICloudSyncStateService> cloudSyncStateService = new();
-        Mock<IModelService> modelService = new();
-        Mock<IModelMgr> modelMgr = new();
-        ApplicationEvents applicationEvents = new(new Mock<IJSInterop>().Object);
-        SyncCallCounters counters = new();
-
-        cloudSyncService.SetupGet(x => x.IsAvailable).Returns(true);
-        cloudSyncService
-            .Setup(x => x.GetAuthStateAsync())
-            .ReturnsAsync(new CloudAuthState(IsAvailable: true, IsAuthenticated: true, User: null));
-        cloudSyncService
-            .Setup(x => x.ListAsync())
-            .Callback(() => counters.ListCalls++)
-            .ReturnsAsync(new CloudModelList(cloudModels));
-        cloudSyncService
-            .Setup(x => x.PushAsync(It.IsAny<string>(), It.IsAny<ModelDto>()))
-            .Callback(() => counters.PushCalls++)
-            .ReturnsAsync(CreateCloudModelMetadata(modelPath, currentModelDto));
-        cloudSyncService
-            .Setup(x => x.PullAsync(It.IsAny<string>()))
-            .Callback(() => counters.PullCalls++)
-            .ReturnsAsync(Pulled(currentModelDto));
-
-        cloudSyncStateService.Setup(x => x.GetAsync(modelPath)).ReturnsAsync(syncState);
-        cloudSyncStateService
-            .Setup(x =>
-                x.RecordPushAsync(
-                    It.IsAny<string>(),
-                    It.IsAny<CloudModelMetadata>(),
-                    It.IsAny<string>(),
-                    It.IsAny<string>()
-                )
-            )
-            .Returns(Task.CompletedTask);
-        cloudSyncStateService
-            .Setup(x => x.RecordPullAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()))
-            .Returns(Task.CompletedTask);
-
-        modelMgr.SetupGet(x => x.ModelPath).Returns(modelPath);
-        modelService.Setup(x => x.GetCurrentModelDto()).Returns(currentModelDto);
-        // As in ModelService, a load moves the stamp
-        long loads = 0;
-        modelService.SetupGet(x => x.ContentStamp).Returns(() => new ModelContentStamp(modelPath, loads));
-        modelService.SetupGet(x => x.StructureStamp).Returns(() => modelService.Object.ContentStamp);
-        modelService
-            .Setup(x => x.ReplaceCurrentModelAsync(It.IsAny<string>(), It.IsAny<ModelDto>(), It.IsAny<bool>()))
-            .Callback(() => loads++)
-            .ReturnsAsync(new ModelInfo(modelPath, Rect.None, 0));
-        modelService.Setup(x => x.WriteModelAsync(It.IsAny<string>(), It.IsAny<ModelDto>())).ReturnsAsync(Result.Ok);
-        canvasService
-            .Setup(x => x.LoadAsync(It.IsAny<string>(), It.IsAny<bool?>()))
-            .Callback(() => loads++)
-            .Returns(Task.CompletedTask);
-
-        return new SutContext(
-            new AppCloudSyncService(
+            ApplicationEvents = new ApplicationEvents(new Mock<IJSInterop>().Object);
+            Sut = new AppCloudSyncService(
                 new Lazy<ICanvasService>(() => canvasService.Object),
-                cloudSyncService.Object,
-                cloudSyncStateService.Object,
+                cloud,
                 new Lazy<IModelService>(() => modelService.Object),
                 modelMgr.Object,
-                applicationEvents,
+                ApplicationEvents,
                 timings,
-                utcNowProvider
-            ),
-            cloudSyncService,
-            cloudSyncStateService,
-            modelService,
-            modelMgr,
-            applicationEvents,
-            counters
-        );
-    }
+                utcNow
+            );
+            Sut.BackgroundSyncInfo += Infos.Add;
+        }
 
-    sealed record SutContext(
-        AppCloudSyncService Sut,
-        Mock<ICloudSyncService> CloudSyncService,
-        Mock<ICloudSyncStateService> CloudSyncStateService,
-        Mock<IModelService> ModelService,
-        Mock<IModelMgr> ModelMgr,
-        ApplicationEvents ApplicationEvents,
-        SyncCallCounters Counters
-    );
+        public AppCloudSyncService Sut { get; }
+        public ApplicationEvents ApplicationEvents { get; }
+        public ModelDto Model { get; private set; }
+        public string OpenedPath { get; set; } = ModelPath;
+        public bool IsBeingParsed { get; set; }
 
-    sealed class SyncCallCounters
-    {
-        public int PushCalls;
-        public int PullCalls;
-        public int ListCalls;
+        // Where the repo of the code is at, and whether the diagram is shared through it
+        public Dependinator.Core.Shared.RepoHead Head { get; set; } = Dependinator.Core.Shared.RepoHead.None;
+        public bool IsShared { get; set; }
+        public Error? HeadError { get; set; }
+        public int ModelChanges { get; private set; }
+        public List<string> Infos { get; } = [];
+        public long Stamp => stamp;
+
+        // A device that does not parse the model and opens it from the cloud's list
+        public static async Task<Device> OpenedFromCloudAsync(FakeCloud cloud)
+        {
+            Device device = new(cloud, isParsedHere: false, ModelOf([]));
+            await device.Sut.RefreshSyncStateAsync();
+            AssertOk(await device.Sut.LoadCloudModelAsync(device.Sut.CloudModels.Single()));
+            cloud.SnapshotPulls = 0;
+            cloud.UserPartPulls = 0;
+            return device;
+        }
+
+        public static ModelDto ModelOf(IReadOnlyList<string> names) =>
+            new()
+            {
+                Name = ModelPath,
+                Nodes =
+                [
+                    new NodeDto
+                    {
+                        Name = "App",
+                        ParentName = "",
+                        Type = "Assembly",
+                    },
+                    .. names.Select(name => new NodeDto
+                    {
+                        Name = name,
+                        ParentName = "App",
+                        Type = "Type",
+                    }),
+                ],
+                Links = [],
+            };
+
+        public string? AliasOf(string name) => Model.Nodes.Single(n => n.Name == name).Alias;
+
+        public bool HasNode(string name) => Model.Nodes.Any(n => n.Name == name);
+
+        // An edit of the user's
+        public void SetAlias(string name, string? alias) =>
+            Set(Model with { Nodes = [.. Model.Nodes.Select(n => n.Name == name ? n with { Alias = alias } : n)] });
+
+        // A parse of other code: the nodes that are still there keep what the user set
+        public void Parse(IReadOnlyList<string> names)
+        {
+            var old = Model.Nodes.ToDictionary(n => n.Name);
+            Set(Model with { Nodes = [.. ModelOf(names).Nodes.Select(n => old.GetValueOrDefault(n.Name, n))] });
+        }
+
+        void Set(ModelDto model)
+        {
+            Model = model;
+            stamp++;
+        }
     }
 
     static AppCloudSyncTimings CreateFastTimings()
@@ -1122,12 +1195,6 @@ public class AppCloudSyncServiceTests
             IdleRefreshInterval: TimeSpan.FromHours(1),
             MaxIdleRefreshDuration: TimeSpan.Zero
         );
-    }
-
-    static CloudSyncModelState CreateSyncStateFromModel(ModelDto modelDto)
-    {
-        string contentHash = CloudModelSerializer.GetContentHash(modelDto);
-        return new CloudSyncModelState() { Baseline = new CloudSyncBaseline(contentHash, contentHash) };
     }
 
     static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMilliseconds = 500)
@@ -1159,27 +1226,5 @@ public class AppCloudSyncServiceTests
                 quiet.Restart();
             }
         }
-    }
-
-    static CloudModelMetadata CreateCloudModelMetadata(string modelPath, ModelDto modelDto)
-    {
-        string normalizedPath = CloudModelPath.Normalize(modelPath);
-        return new CloudModelMetadata(
-            ModelKey: CloudModelPath.CreateKey(normalizedPath),
-            NormalizedPath: normalizedPath,
-            UpdatedUtc: new DateTimeOffset(2026, 3, 2, 12, 0, 0, TimeSpan.Zero),
-            ContentHash: CloudModelSerializer.GetContentHash(modelDto),
-            CompressedSizeBytes: 10
-        );
-    }
-
-    static ModelDto CreateModelDto(string name)
-    {
-        return new ModelDto()
-        {
-            Name = name,
-            Nodes = [],
-            Links = [],
-        };
     }
 }

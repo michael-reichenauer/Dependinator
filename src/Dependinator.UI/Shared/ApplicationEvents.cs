@@ -20,7 +20,7 @@ interface IApplicationEvents
     event Action? SaveNeeded;
 
     // The app itself changed the model (a refined layout): saved like an edit, but no edit of
-    // the user's (see Model.HasUserEdits).
+    // the user's (see ModelService.TriggerSave).
     event Action? DerivedSaveNeeded;
 
     // Raised when only the view (pan offset, zoom, canvas size) needs saving: the small view

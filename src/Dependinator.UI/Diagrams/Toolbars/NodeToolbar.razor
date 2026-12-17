@@ -237,6 +237,12 @@ else if (HasSelectedLine)
                    data-testid="node-menu-show-inside">
             @ShowInsideItems(sourceRoot)
           </MudMenu>
+          <MudMenuItem IconColor="Color.Secondary" Icon="@MudBlazor.Icons.Material.Outlined.SystemUpdateAlt"
+                       OnClick="() => TakeSourceDiagramAsync(sourceRoot)"
+                       title="Arranges this source as in its own model again, and adds the rules of that model."
+                       data-testid="node-menu-take-source-diagram">
+            Take Its Own Diagram …
+          </MudMenuItem>
         }
 
         @* Everything below changes the model, so it needs edit mode (like dragging does). *@
@@ -466,6 +472,29 @@ else if (HasSelectedLine)
   {
     if (modelService.SetSourcePlace(rootName, shownIn))
       navigationService.ShowNodeAsync(Modeling.Models.NodeId.FromName(rootName)).RunInBackground();
+  }
+
+  // Asked first: what the user arranged in the source here is replaced, with no undo
+  async Task TakeSourceDiagramAsync(string rootName)
+  {
+    var answer = await dialogService.ShowMessageBoxAsync(
+      new MessageBoxOptions
+      {
+        Title = "Take the source's own diagram?",
+        Message =
+          "This source is arranged as in its own model again (as shared in the repo, else as you left it "
+          + "when it was open on its own), and the rules of that model about its code are added. How you "
+          + "arranged it in this model is replaced, and this cannot be undone.",
+        YesText = "Take It",
+        CancelText = "Cancel",
+      }
+    );
+    if (answer != true)
+      return;
+    if (await modelService.TakeSourceDiagramAsync(rootName) is Error error)
+      await dialogService.ShowMessageBoxAsync(
+        new MessageBoxOptions { Title = "Nothing to take", Message = error.Message, YesText = "OK" }
+      );
   }
 
   static string ItemStyle(bool isCurrent, bool isIndented) =>

@@ -1,5 +1,5 @@
-// Records the animated demo gif used by the VS Code extension README
-// (src/Dependinator.VsCodeExt/resources/demo.gif).
+// Records the animated demo (an animated WebP) at the top of the READMEs
+// (docs/images/demo.webp).
 //
 // The scripted scenario (adjust the steps in run() below to change the demo):
 //   1. Overview of the Dependinator.slnx model (fit to screen).
@@ -16,14 +16,14 @@
 //
 // Run via ./scripts/record-demo (repo root), which starts the app if needed and sets
 // NODE_PATH so the globally installed playwright (bundled with @playwright/cli
-// in the devcontainer) is resolvable. Requires ffmpeg.
+// in the devcontainer) is resolvable. Requires ffmpeg and img2webp (apt install webp).
 //
 // The app must be running at http://localhost:5000 (override with DEMO_URL)
 // and must already have the Dependinator.slnx model loaded/parsed.
 
 import { createRequire } from "module";
 import { execFileSync } from "child_process";
-import { mkdtempSync, copyFileSync, statSync, rmSync } from "fs";
+import { mkdtempSync, mkdirSync, readdirSync, copyFileSync, statSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -33,12 +33,14 @@ const { chromium } = require("playwright");
 
 const appUrl = process.env.DEMO_URL ?? "http://localhost:5000";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const outGif = process.argv[2] ?? join(repoRoot, "src/Dependinator.VsCodeExt/resources/demo.gif");
+const outFile = process.argv[2] ?? join(repoRoot, "docs/images/demo.webp");
 
-// Recorded at 1280x720, downscaled to the published 800x450 gif.
+// Recorded and published at 1280x720, so it stays sharp at the README's full width.
 const viewport = { width: 1280, height: 720 };
-const gifSize = "800:450";
-const gifFps = 10;
+const demoSize = process.env.DEMO_SIZE ?? "1280:720";
+const demoFps = 10;
+// Below about 70 the thin dependency lines start to break up.
+const webpQuality = 70;
 
 const searchText = "ModelService";
 const searchResultFullName = "Dependinator.UI.Modeling.ModelService";
@@ -52,7 +54,7 @@ const tooltipMemberName = "LoadAsync";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A fake cursor (classic pointer arrow) that follows the Playwright mouse, so
-// the gif shows what is being clicked (headless recordings have no cursor).
+// the demo shows what is being clicked (headless recordings have no cursor).
 async function installFakeCursor(page) {
     await page.evaluate(() => {
         const cursor = document.createElement("div");
@@ -144,6 +146,31 @@ async function waitForQuiet(page, timeoutMs = 300000) {
     }
 }
 
+// Moves the cursor to a spot near the bottom edge that lies on no node and no line, so that no
+// hover card shows while the view is held (which spots are free changes with the layout).
+async function parkCursor(page) {
+    const spot = await page.evaluate(
+        ({ width, height }) => {
+            const isFree = (x, y) => {
+                const el = document.elementFromPoint(x, y);
+                if (!el?.closest("#svgcanvas") || el.closest("g.line")) return false;
+                // An open container that is large on screen shows no hover card.
+                const node = el.closest("[data-name]");
+                return !node || node.dataset.open === "1";
+            };
+            for (const y of [height - 15, height - 45, height - 75]) {
+                for (let x = width - 280; x > 200; x -= 40) {
+                    // Free with some room around it: a line's hit area is wider than the line.
+                    if ([-12, 0, 12].every((d) => isFree(x + d, y) && isFree(x, y + d))) return { x, y };
+                }
+            }
+            return { x: width - 280, y: height - 15 };
+        },
+        viewport
+    );
+    await page.mouse.move(spot.x, spot.y, { steps: 20 });
+}
+
 // Clicks Skip on the first-run tour callout if it is showing. Skip also marks the tour as
 // seen for this browser profile, so it stays away for the rest of the recording.
 async function dismissCoach(page) {
@@ -202,14 +229,16 @@ async function run() {
     await installFakeCursor(page);
     await page.mouse.move(640, 500);
 
-    // Pre-roll (before the gif's first frame): navigate once into the model and
+    // Pre-roll (before the demo's first frame): navigate once into the model and
     // back. Fit to Screen only gives the nice opened-containers overview when
     // invoked while zoomed in (CanvasService.PanZoomToFit clamps maxZoom to the
     // current zoom), so navigate deep to a node first and wait until that
     // zoom-in animation (plus first-time rendering) has fully finished.
     // On a freshly started app the model may still be loading and the search
     // then finds nothing (it does not re-run when loading finishes) — retry
-    // until results appear.
+    // until results appear. A new browser profile parses the solution first, and the view
+    // starts over when that parse is done: wait for it, or the overview is the closed root.
+    await waitForQuiet(page);
     for (let attempt = 0; ; attempt++) {
         await page.keyboard.press("Control+f");
         await page.waitForSelector(".search-dialog input");
@@ -298,7 +327,7 @@ async function run() {
             await wait(450);
         }
         // Park the cursor off the type, so its hover card does not cover the lines.
-        await page.mouse.move(1000, 705, { steps: 20 });
+        await parkCursor(page);
         await wait(2600); // hold: the stub's lines
         await page.mouse.move(viewport.width / 2, viewport.height / 2, { steps: 20 });
         for (let step = 0; step < stubZoomOutSteps; step++) {
@@ -343,9 +372,12 @@ async function run() {
 
     // Zoom back out to the overview.
     await fitToScreen(page, true);
-    // Park the cursor below the diagram, off every node, so no tooltip shows at the end.
+    // Park the cursor off every node and line once the view has settled, so no tooltip shows
+    // at the end.
     await page.mouse.move(1000, 705, { steps: 20 });
-    await wait(2800); // zoom-out animation + final hold
+    await wait(1600); // zoom-out animation
+    await parkCursor(page);
+    await wait(1200); // final hold
 
     const sceneEnd = Date.now();
     // ---- Scene ends here ---------------------------------------------------
@@ -356,24 +388,39 @@ async function run() {
 
     const trimStart = Math.max(0, (sceneStart - videoStart) / 1000 - 0.2);
     const duration = (sceneEnd - sceneStart) / 1000;
-    console.log(`Converting video to gif (start ${trimStart.toFixed(1)}s, ${duration.toFixed(1)}s) ...`);
+    console.log(`Converting video to WebP (start ${trimStart.toFixed(1)}s, ${duration.toFixed(1)}s) ...`);
 
-    const gifTmp = join(workDir, "demo.gif");
+    // An animated WebP is shown like a gif by GitHub and the Marketplace, in full colour and at
+    // less than half the size (a 128 colour gif of this demo at 800x450 was 10.8 MB).
+    // img2webp builds it from the frames, not ffmpeg's libwebp_anim: that one cannot set key
+    // frames, and without them the lossy differences between frames add up to faint coloured
+    // blotches on the background after some 20 seconds.
+    const framesDir = join(workDir, "frames");
+    mkdirSync(framesDir);
     execFileSync("ffmpeg", [
         "-y", "-v", "error",
         "-i", videoPath,
         "-ss", trimStart.toString(),
         "-t", duration.toString(),
-        "-vf",
-        `fps=${gifFps},scale=${gifSize}:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=5`,
-        "-loop", "0",
-        gifTmp,
+        "-vf", `fps=${demoFps},scale=${demoSize}:flags=lanczos`,
+        join(framesDir, "%05d.png"),
     ]);
+    const frames = readdirSync(framesDir).sort().map((name) => join(framesDir, name));
+    const webpTmp = join(workDir, "demo.webp");
+    execFileSync("img2webp", [
+        "-loop", "0",
+        "-sharp_yuv", // keeps the thin grey lines grey
+        "-lossy", "-q", webpQuality.toString(), "-m", "4",
+        "-kmin", "15", "-kmax", "30",
+        "-d", Math.round(1000 / demoFps).toString(),
+        ...frames,
+        "-o", webpTmp,
+    ], { stdio: "ignore" });
 
-    copyFileSync(gifTmp, outGif);
+    copyFileSync(webpTmp, outFile);
     rmSync(workDir, { recursive: true, force: true });
-    const sizeMb = (statSync(outGif).size / 1024 / 1024).toFixed(1);
-    console.log(`Wrote ${outGif} (${sizeMb} MB)`);
+    const sizeMb = (statSync(outFile).size / 1024 / 1024).toFixed(1);
+    console.log(`Wrote ${outFile} (${sizeMb} MB)`);
 }
 
 await run();

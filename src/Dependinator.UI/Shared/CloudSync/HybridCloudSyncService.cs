@@ -1,4 +1,5 @@
 using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Sharing;
 using Shared;
 
 namespace Dependinator.UI.Shared.CloudSync;
@@ -38,6 +39,16 @@ sealed class HybridCloudSyncService : ICloudSyncService
         ForwardAsync(service => service.PullAsync(modelPath));
 
     public Task<Result> DeleteAsync(string modelPath) => ForwardAsync(service => service.DeleteAsync(modelPath));
+
+    public Task<Result<CloudUserPart>> PullUserPartAsync(string modelPath) =>
+        ForwardAsync(service => service.PullUserPartAsync(modelPath));
+
+    public Task<Result<CloudUserPartResult>> PushUserPartAsync(
+        string modelPath,
+        string baseVersion,
+        ModelFiles files,
+        string? branch = null
+    ) => ForwardAsync(service => service.PushUserPartAsync(modelPath, baseVersion, files, branch));
 
     // Selects and invokes the sync service based on whether the VS Code webview bridge is present.
     // The bridge is injected by the VS Code webview before the app boots, so the answer cannot

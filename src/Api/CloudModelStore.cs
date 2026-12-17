@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -17,6 +18,17 @@ public interface ICloudModelStore
         CancellationToken cancellationToken
     );
     Task<bool> DeleteAsync(CloudUserInfo user, string modelKey, CancellationToken cancellationToken);
+
+    // The user's part of a model; one with no version when the model has none.
+    Task<CloudUserPart> GetUserPartAsync(CloudUserInfo user, string modelKey, CancellationToken cancellationToken);
+
+    // Stores the user's part when the stored one still has the update's base version.
+    Task<CloudUserPartResult> PutUserPartAsync(
+        CloudUserInfo user,
+        string modelKey,
+        CloudUserPartUpdate update,
+        CancellationToken cancellationToken
+    );
 }
 
 public sealed class BlobCloudModelStore : ICloudModelStore
@@ -24,6 +36,8 @@ public sealed class BlobCloudModelStore : ICloudModelStore
     const string NormalizedPathMetadataKey = "normalizedpath";
     const string UpdatedUtcMetadataKey = "updatedutc";
     const string ContentHashMetadataKey = "contenthash";
+    const string SnapshotExtension = ".json.gz";
+    const string UserPartExtension = ".user.json";
 
     readonly CloudSyncOptions options;
     BlobContainerClient? cachedContainerClient;
@@ -75,6 +89,7 @@ public sealed class BlobCloudModelStore : ICloudModelStore
         BlobContainerClient containerClient = await GetContainerClientAsync(cancellationToken);
         string prefix = GetUserPrefix(user);
         List<CloudModelMetadata> models = [];
+        Dictionary<string, string> userPartVersions = new(StringComparer.Ordinal);
 
         await foreach (
             BlobItem blobItem in containerClient.GetBlobsAsync(
@@ -85,15 +100,24 @@ public sealed class BlobCloudModelStore : ICloudModelStore
             )
         )
         {
-            string blobName = blobItem.Name;
-            if (!blobName.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase))
+            string fileName = blobItem.Name[prefix.Length..];
+            if (fileName.EndsWith(UserPartExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                if (blobItem.Properties.ETag is { } etag)
+                    userPartVersions[fileName[..^UserPartExtension.Length]] = ToVersion(etag);
+                continue;
+            }
+            if (!fileName.EndsWith(SnapshotExtension, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            string modelKey = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(blobName));
+            string modelKey = fileName[..^SnapshotExtension.Length];
             models.Add(ToModelMetadata(modelKey, blobItem.Metadata, blobItem.Properties.ContentLength ?? 0));
         }
 
-        return models.OrderByDescending(model => model.UpdatedUtc).ToList();
+        return models
+            .Select(model => model with { UserPartVersion = userPartVersions.GetValueOrDefault(model.ModelKey) })
+            .OrderByDescending(model => model.UpdatedUtc)
+            .ToList();
     }
 
     public async Task<CloudModelMetadata> PutAsync(
@@ -143,8 +167,90 @@ public sealed class BlobCloudModelStore : ICloudModelStore
         BlobContainerClient containerClient = await GetContainerClientAsync(cancellationToken);
         BlobClient blobClient = containerClient.GetBlobClient(GetBlobName(user, modelKey));
         Response<bool> response = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
+        await containerClient
+            .GetBlobClient(GetUserPartBlobName(user, modelKey))
+            .DeleteIfExistsAsync(cancellationToken: cancellationToken);
         return response.Value;
     }
+
+    public async Task<CloudUserPart> GetUserPartAsync(
+        CloudUserInfo user,
+        string modelKey,
+        CancellationToken cancellationToken
+    )
+    {
+        BlobContainerClient containerClient = await GetContainerClientAsync(cancellationToken);
+        BlobClient blobClient = containerClient.GetBlobClient(GetUserPartBlobName(user, modelKey));
+
+        try
+        {
+            BlobDownloadResult download = await blobClient.DownloadContentAsync(cancellationToken);
+            StoredUserPart? stored = JsonSerializer.Deserialize<StoredUserPart>(download.Content.ToArray());
+            return new CloudUserPart(
+                modelKey,
+                ToVersion(download.Details.ETag),
+                stored?.Rules ?? "",
+                stored?.Layout ?? "",
+                stored?.Branch
+            );
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return new CloudUserPart(modelKey, CloudUserPart.NoVersion, "", "");
+        }
+    }
+
+    public async Task<CloudUserPartResult> PutUserPartAsync(
+        CloudUserInfo user,
+        string modelKey,
+        CloudUserPartUpdate update,
+        CancellationToken cancellationToken
+    )
+    {
+        byte[] contentBytes = JsonSerializer.SerializeToUtf8Bytes(
+            new StoredUserPart(update.Rules, update.Layout, update.Branch)
+        );
+        BlobContainerClient containerClient = await GetContainerClientAsync(cancellationToken);
+        string blobName = GetUserPartBlobName(user, modelKey);
+        BlobClient blobClient = containerClient.GetBlobClient(blobName);
+        long otherBytes = await GetUsedBytesAsync(containerClient, user, blobName, cancellationToken);
+        long newUsedBytes = otherBytes + contentBytes.LongLength;
+        if (newUsedBytes > options.MaxUserQuotaBytes)
+            throw new CloudSyncQuotaExceededException(newUsedBytes, options.MaxUserQuotaBytes);
+
+        // Stored only over the version the sender has seen (or as the first one): the storage
+        // checks that as it writes, so two devices at the same moment cannot both win.
+        BlobRequestConditions conditions =
+            update.BaseVersion == CloudUserPart.NoVersion
+                ? new() { IfNoneMatch = ETag.All }
+                : new() { IfMatch = new ETag(update.BaseVersion) };
+        try
+        {
+            using MemoryStream contentStream = new(contentBytes, writable: false);
+            Response<BlobContentInfo> response = await blobClient.UploadAsync(
+                contentStream,
+                new BlobUploadOptions
+                {
+                    HttpHeaders = new BlobHttpHeaders { ContentType = "application/json" },
+                    Conditions = conditions,
+                },
+                cancellationToken
+            );
+            return new CloudUserPartResult(
+                IsStored: true,
+                new CloudUserPart(modelKey, ToVersion(response.Value.ETag), update.Rules, update.Layout, update.Branch)
+            );
+        }
+        catch (RequestFailedException ex) when (ex.Status is 409 or 412)
+        {
+            return new CloudUserPartResult(IsStored: false, await GetUserPartAsync(user, modelKey, cancellationToken));
+        }
+    }
+
+    sealed record StoredUserPart(string Rules, string Layout, string? Branch = null);
+
+    // An ETag as it is on a blob and in a listing (the listing gives it without its quotes)
+    static string ToVersion(ETag etag) => etag.ToString("H");
 
     // Cached after the container has been created once; concurrent first calls may
     // create the container twice, which is idempotent.
@@ -201,7 +307,11 @@ public sealed class BlobCloudModelStore : ICloudModelStore
         return usedBytes;
     }
 
-    static string GetBlobName(CloudUserInfo user, string modelKey) => $"{GetUserPrefix(user)}{modelKey}.json.gz";
+    static string GetBlobName(CloudUserInfo user, string modelKey) =>
+        $"{GetUserPrefix(user)}{modelKey}{SnapshotExtension}";
+
+    static string GetUserPartBlobName(CloudUserInfo user, string modelKey) =>
+        $"{GetUserPrefix(user)}{modelKey}{UserPartExtension}";
 
     static string GetUserPrefix(CloudUserInfo user)
     {

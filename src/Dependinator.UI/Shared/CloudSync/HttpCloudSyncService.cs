@@ -1,5 +1,6 @@
 using Dependinator.Core.CloudSync;
 using Dependinator.UI.Modeling.Dtos;
+using Dependinator.UI.Modeling.Sharing;
 using Microsoft.Extensions.Options;
 using Shared;
 
@@ -95,5 +96,23 @@ sealed class HttpCloudSyncService : ICloudSyncService
     {
         string modelKey = CloudModelPath.CreateKey(modelPath);
         return await httpClient.DeleteAsync(modelKey);
+    }
+
+    public async Task<Result<CloudUserPart>> PullUserPartAsync(string modelPath)
+    {
+        return await httpClient.PullUserPartAsync(CloudModelPath.CreateKey(modelPath));
+    }
+
+    public async Task<Result<CloudUserPartResult>> PushUserPartAsync(
+        string modelPath,
+        string baseVersion,
+        ModelFiles files,
+        string? branch = null
+    )
+    {
+        return await httpClient.PushUserPartAsync(
+            CloudModelPath.CreateKey(modelPath),
+            CloudModelSerializer.CreateUserPartUpdate(modelPath, baseVersion, files, branch)
+        );
     }
 }

@@ -185,7 +185,7 @@ class ShareLinkService(
         }
 
         // The link opens on the web app; a model gets there by being synced to the cloud.
-        var isReachable = DemoModel.IsDemo(modelPath) || appCloudSyncService.SyncState?.Baseline is not null;
+        var isReachable = DemoModel.IsDemo(modelPath) || appCloudSyncService.IsCurrentModelSynced;
         applicationEvents.TriggerInfoReported(
             isReachable
                 ? "Link copied. It opens on dependinator.com for an account that has this model synced."

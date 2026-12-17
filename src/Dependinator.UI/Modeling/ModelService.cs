@@ -3,6 +3,7 @@ using Dependinator.UI.Diagrams;
 using Dependinator.UI.Diagrams.Cycles;
 using Dependinator.UI.Modeling.Dtos;
 using Dependinator.UI.Modeling.Models;
+using Dependinator.UI.Modeling.Sharing;
 using Dependinator.UI.Shared.Types;
 // The diagram model of nodes, links, and lines: loading, refreshing, layout, naming, structure,
 // and persistence of the model shown on the canvas.
@@ -62,6 +63,11 @@ interface IModelService
     // and says whether it moved now (else a parse moves it at its end)
     bool SetSourcePlace(string rootName, string? shownIn);
 
+    // Gives a source of the workspace model the diagram of its own model again, as when the
+    // source came into the model (SourceLayout): its shared files, else its model saved here.
+    // What the user arranged in the source since is replaced; rules are only added.
+    Task<Result> TakeSourceDiagramAsync(string rootName);
+
     // Source files changed since the last successful parse, as reported while automatic refresh
     // is off (VS Code); the Re-parse button shows a dot until a parse succeeds.
     // The open model is parsed from files of one of the kinds, as the VS Code extension names
@@ -78,27 +84,67 @@ interface IModelService
     Result<ModelDto> GetCurrentModelDto();
 
     // Changes when the open model's content changes the way saving sees it (ModelContentStamp),
-    // so the cloud sync hashes the model again only then: panning and zooming leave it.
+    // so the cloud sync looks at the model again only then: panning and zooming leave it.
     ModelContentStamp ContentStamp { get; }
 
     // Changes when what the open model is made of can have changed (a parse, an edit, a load):
-    // unlike ContentStamp not for a layout the app made, so the cloud sync makes the structure
-    // hash (CloudModelSerializer.GetStructureHash) again only then.
+    // unlike ContentStamp not for a layout the app made or a sync mark, so the cloud sync makes
+    // the structure hash (CloudModelSerializer.GetStructureHash) again only then.
     ModelContentStamp StructureStamp { get; }
 
-    // Whether the user edited the open model since its last sync (Model.HasUserEdits).
-    bool? HasUserEdits { get; }
+    // Whether this host makes the model at the path by parsing its source (a solution of this
+    // workspace), as opposed to showing what was saved or synced of it (a design model, a
+    // model of another machine, any model in the browser app but the demos).
+    bool IsParsedHere(string path);
 
-    // The open model, as it was at syncedStamp, is the same as its cloud copy: it has no edits
-    // of the user's left to sync. Saves the model when that is news to it, and returns its
-    // stamp after that; null when the model has changed since syncedStamp (nothing is marked).
-    ModelContentStamp? MarkSynced(ModelContentStamp syncedStamp);
+    // A parse (or what else changes the open model as a whole) is at work: the model is then
+    // not all of one parse, and nothing should be made of it for other devices.
+    bool IsBeingParsed { get; }
+
+    // Records what the open model, which is the one at modelPath, and its cloud copy have in
+    // common now (CloudSyncMark; null: nothing, its cloud copy is gone). Saved with the model.
+    void SetCloudSync(string modelPath, CloudSyncMark? mark);
     Task<Result> WriteModelAsync(string modelPath, ModelDto modelDto);
 
-    // Replaces the open model, which is the one at modelPath, by another copy of it (its cloud
-    // copy). An error when another model was opened meanwhile.
-    Task<Result<ModelInfo>> ReplaceCurrentModelAsync(string modelPath, ModelDto modelDto, bool isUsersChoice);
+    // Changes the open model, which is the one at modelPath, as a whole, at a time when no
+    // parse is changing it: change gets the model as it is and gives the model to load in its
+    // place (what the cloud sync made of it), or null to leave it. The view stays this
+    // device's. True when the model was changed; an error when another model was opened
+    // meanwhile.
+    Task<Result<bool>> ChangeCurrentModelAsync(string modelPath, Func<ModelDto, ModelDto?> change);
+
+    // How the open model is shared through its repo (ModelSharing): whether its rules and
+    // layout are files there, which the model is then kept the same as.
+    SharingState Sharing { get; }
+
+    // The branch and commit of the repo a model's code is in (RepoHead.None: in none)
+    Task<Result<RepoHead>> GetRepoHeadAsync(string path);
+
+    // Reads the open model's files in the repo again and brings the model in line with them:
+    // called when they changed (a pull, a branch switch, a teammate's commit).
+    Task SyncSharedFilesAsync();
+
+    // The same, in a host that is not told when files change (the web host): looks whether
+    // they did, which is cheap enough to do every few seconds.
+    Task SyncSharedFilesIfChangedAsync();
+
+    // Writes the open model's rules and layout as its files in the repo, and keeps them the
+    // same from then on.
+    Task<Result> ShareInRepoAsync();
+
+    // Shared: use the files the repo has; Personal: keep the diagram to this device.
+    Task SetSharingChoiceAsync(SharingChoice choice);
+
+    // What the open model's shared layout file says about code the model does not have.
+    Task<MissingCode> GetSharedMissingCodeAsync();
+
+    // Removes that from the file.
+    Task<Result> RemoveSharedMissingCodeAsync(IReadOnlyCollection<string> names);
 }
+
+// The nodes a shared layout file has lines about and the model does not have. IsParsedClean:
+// the model is all of a parse without errors, so they are not just code that did not compile.
+record MissingCode(IReadOnlyList<string> Names, bool IsParsedClean);
 
 // What a change to the open model's saved content moves: a save request or a model load (Saves,
 // bumped after the change), or another model. Read before the content, so content read after
@@ -124,7 +170,7 @@ class ModelService : IModelService, IDisposable
     readonly IProgressService progressService;
     readonly IVsCodeSendService vsCodeSendService;
     readonly ISaveStatusService saveStatusService;
-    readonly ICloudCopyCheck cloudCopyCheck;
+    readonly IModelSharing sharing;
 
     // One parse of the open model at a time, and no replacement of it (a pulled cloud copy)
     // in the middle of one.
@@ -136,16 +182,17 @@ class ModelService : IModelService, IDisposable
     // of a model the user left since (it goes on for as long as it takes).
     (string Path, Task End) firstParse = ("", Task.CompletedTask);
 
-    // The cloud sync's check of the model that was opened last, which every parse of it waits
-    // for (RefreshAfterCloudCheckAsync).
-    Task cloudCheck = Task.CompletedTask;
-
     // While a parse puts its items into the model, which is then not all of one parse (the
     // projects of the kept sources are stamped at the end), a change of a source's place is only
     // saved, and the parse nests the sources at its end. Both are read and set under the model
     // lock, so a change cannot fall between the parse's nesting and its end.
     bool isUpdatingItems;
     bool isNestPending;
+
+    // The model is all of a parse that had no errors (not what was saved of an earlier one,
+    // maybe of another branch, and not what a broken build left of it), which the sync of a
+    // shared model's files is told after each parse (ModelSharing.canDropMissing).
+    bool isParsedClean;
     readonly Debouncer saveDebouncer = new();
     readonly Debouncer viewSaveDebouncer = new();
 
@@ -162,7 +209,7 @@ class ModelService : IModelService, IDisposable
     long contentVersion;
 
     // The ones of them that can have changed what the model is made of (StructureStamp): all
-    // but the saves of a layout, of what the diagram shows and of the edit mark
+    // but the saves of a layout, of what the diagram shows and of the sync mark
     long structureVersion;
 
     // Reported source changes, and how many of them the last successful parse covered (it covers
@@ -180,12 +227,12 @@ class ModelService : IModelService, IDisposable
         IProgressService progressService,
         IVsCodeSendService vsCodeSendService,
         ISaveStatusService saveStatusService,
-        ICloudCopyCheck cloudCopyCheck
+        IModelSharing sharing
     )
     {
+        this.sharing = sharing;
         this.vsCodeSendService = vsCodeSendService;
         this.saveStatusService = saveStatusService;
-        this.cloudCopyCheck = cloudCopyCheck;
         this.modelMgr = modelMgr;
         this.modelListService = modelListService;
         this.parserService = parserService;
@@ -219,7 +266,9 @@ class ModelService : IModelService, IDisposable
         using (var model = modelMgr.UseModel())
         {
             model.Clear();
+            isParsedClean = false;
         }
+        sharing.Clear();
         BumpContentVersion();
         applicationEvents.TriggerModelChanged();
     }
@@ -253,22 +302,35 @@ class ModelService : IModelService, IDisposable
         }
     }
 
-    public async Task<Result<ModelInfo>> ReplaceCurrentModelAsync(
-        string modelPath,
-        ModelDto modelDto,
-        bool isUsersChoice
-    )
+    // The first parse of a model the user left goes on for as long as it takes: it is not
+    // of the open model.
+    public bool IsBeingParsed =>
+        refreshGate.CurrentCount == 0
+        || (firstParse is var parse && parse.Path == modelMgr.ModelPath && !parse.End.IsCompleted);
+
+    public bool IsParsedHere(string path) => !ModelPaths.IsDesignModel(path) && modelListService.IsLocalPath(path);
+
+    public void SetCloudSync(string modelPath, CloudSyncMark? mark)
+    {
+        using var model = modelMgr.UseModel();
+        if (model.Path != modelPath || model.CloudSync == mark)
+            return;
+        model.CloudSync = mark;
+        TriggerDerivedSave(isLayoutOnly: true);
+    }
+
+    public async Task<Result<bool>> ChangeCurrentModelAsync(string modelPath, Func<ModelDto, ModelDto?> change)
     {
         if (string.IsNullOrWhiteSpace(modelMgr.ModelPath))
             return new Error("Model is not loaded");
 
-        // The copy was fetched while the user went on: written over another model that was
-        // opened meanwhile, it would replace that model's saved copy, and then its cloud copy.
+        // What the change is made of was fetched while the user went on: loaded into another
+        // model that was opened meanwhile, it would replace that model.
         if (modelMgr.ModelPath != modelPath)
             return NoLongerOpen(modelPath);
 
-        // Not in the middle of a parse: the nodes the parse had passed would be the copy's,
-        // look removed from the source to it, and lose their layout.
+        // Not in the middle of a parse: the nodes the parse had passed would be the changed
+        // model's, look removed from the source to the parse, and lose their layout.
         if (firstParse is var parse && parse.Path == modelPath)
             await parse.End;
         await refreshGate.WaitAsync();
@@ -277,38 +339,36 @@ class ModelService : IModelService, IDisposable
             if (modelMgr.ModelPath != modelPath)
                 return NoLongerOpen(modelPath);
 
-            // An automatic pull was decided on a model without edits of the user's. One made
-            // while the copy was on its way stays: the next sync check finds the conflict.
-            if (!isUsersChoice && modelMgr.WithModel(m => m.HasUserEdits == true))
-                return EditedMeanwhile(modelPath);
-
-            // The view is each device's own: the copy comes with the view of the device that
-            // pushed it, which would move this one's diagram under the user.
-            modelDto = modelMgr.WithModel(m =>
-                modelDto with
-                {
-                    Zoom = m.Zoom,
-                    Offset = m.Offset,
-                    ViewRect = m.ViewRect,
-                    HasUserEdits = false, // It is the cloud copy
-                }
-            );
-
-            if (await WriteModelAsync(modelPath, modelDto) is Error error)
-                return error;
-            if (modelMgr.ModelPath != modelPath)
-                return NoLongerOpen(modelPath);
-            // Edited while the copy was written: the model is written again, whether the
-            // edit's own save came before the copy was in place or is still to come
-            if (!isUsersChoice && modelMgr.WithModel(m => m.HasUserEdits == true))
+            // Read, changed and put in place as one step: an edit made between them (the
+            // server host: a node dropped on the circuit's thread) would be replaced by the
+            // model from before it, with nothing left to tell that it was made.
+            ModelDto? current = null;
+            ModelDto? changed = null;
+            var info = await LoadCachedModelDataAsync(modelPath, model =>
             {
-                TriggerDerivedSave(isLayoutOnly: true);
-                return EditedMeanwhile(modelPath);
-            }
+                current = model.SerializeToDto();
+                if (change(current) is not ModelDto made)
+                    return null;
+                // The view is each device's own: a model that comes from another device
+                // has that device's, which would move this one's diagram under the user.
+                return changed = made with
+                {
+                    Zoom = current.Zoom,
+                    Offset = current.Offset,
+                    ViewRect = current.ViewRect,
+                };
+            });
+            if (info is null || current is null || changed is null)
+                return false;
+            TriggerDerivedSave();
 
-            var modelInfo = await LoadCachedModelDataAsync(modelPath, modelDto);
-            RefreshAsync().RunInBackground();
-            return modelInfo;
+            // What was edited on the other device goes into the repo's files of a shared model
+            sharing.MarkEdited();
+            await SyncSharedFilesInGateAsync(modelPath);
+            // And it can be what the model is parsed from (its sources, test projects)
+            if (!ModelSharing.IsParsedTheSame(current, changed))
+                RefreshAsync().RunInBackground();
+            return true;
         }
         finally
         {
@@ -318,9 +378,6 @@ class ModelService : IModelService, IDisposable
 
     static Error NoLongerOpen(string modelPath) =>
         new($"'{ModelPaths.DisplayName(modelPath)}' is no longer the open model");
-
-    static Error EditedMeanwhile(string modelPath) =>
-        new($"'{ModelPaths.DisplayName(modelPath)}' was edited while its cloud copy was fetched");
 
     public Task<Result> WriteModelAsync(string modelPath, ModelDto modelDto)
     {
@@ -365,7 +422,6 @@ class ModelService : IModelService, IDisposable
                         $"The saved model '{path}' was written by an older version and could not be read, so it was opened empty."
                     );
                 }
-                await ForgetSyncedCopyIfNotSavedAsync(path);
                 return await CreateEmptyModelAsync(path);
             }
 
@@ -377,14 +433,17 @@ class ModelService : IModelService, IDisposable
                 return migratedInfo;
             }
 
-            await ForgetSyncedCopyIfNotSavedAsync(path);
-
             TaskCompletionSource parseEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
             firstParse = (path, parseEnd.Task);
             Result<ModelInfo> parsedModelInfo;
             try
             {
                 parsedModelInfo = await ParseNewModelAsync(path);
+                if (parsedModelInfo is ModelInfo)
+                {
+                    MarkParsed(isAllParsed: true);
+                    await SyncSharedFilesInGateAsync(path, isAfterParse: true);
+                }
             }
             finally
             {
@@ -400,37 +459,18 @@ class ModelService : IModelService, IDisposable
 
         if (IsWorkspaceModel(path))
             unparsedSourceChoices = [];
-        RefreshAfterCloudCheckAsync(path).RunInBackground();
+        RefreshAfterFilesSyncAsync(path).RunInBackground();
         return modelInfo;
     }
 
-    // The parse that follows opening a saved model waits for the cloud sync's check of it: a
-    // newer cloud copy is pulled first, and parsed then. Parsed first, the model had changed
-    // here too when the check came, and both sides changed is a sync conflict for the user to
-    // resolve, at nearly every start with a second device. Any other parse asked for meanwhile
-    // (a file was saved, the Refresh button) waits for the check as well (RefreshAsync).
-    async Task<Result> RefreshAfterCloudCheckAsync(string path)
+    // First what the repo's files of a shared model say (they can be newer than what was saved
+    // here: a pull while the app was closed), then the parse: it meets the layout the files give.
+    async Task<Result> RefreshAfterFilesSyncAsync(string path)
     {
-        Task<bool> check = PullNewerCloudCopyAsync(path);
-        cloudCheck = check;
-        if (await check)
-            return Result.Ok; // The pull replaced the model and parses it (ReplaceCurrentModelAsync)
+        await InRefreshGateAsync(path, () => SyncSharedFilesInGateAsync(path));
 
         // Another model opened meanwhile has its own parse
         return modelMgr.ModelPath == path ? await RefreshAsync() : Result.Ok;
-    }
-
-    async Task<bool> PullNewerCloudCopyAsync(string path)
-    {
-        try
-        {
-            return await cloudCopyCheck.PullNewerAsync(path);
-        }
-        catch (Exception e)
-        {
-            Log.Exception(e, "Failed to check the cloud copy");
-            return false;
-        }
     }
 
     public void CheckLineVisibility()
@@ -474,7 +514,7 @@ class ModelService : IModelService, IDisposable
         if (await persistenceService.ReadViewAsync(path) is ViewDto view)
             model = view.ApplyTo(model);
 
-        var modelInfo = await LoadCachedModelDataAsync(path, model, isSavedHere: true);
+        var modelInfo = await LoadCachedModelDataAsync(path, model);
 
         return modelInfo;
     }
@@ -522,7 +562,6 @@ class ModelService : IModelService, IDisposable
     async Task<Result> RefreshAsync(IReadOnlyCollection<string>? changedKinds)
     {
         var path = modelMgr.ModelPath;
-        await cloudCheck;
         await refreshGate.WaitAsync();
         try
         {
@@ -566,13 +605,34 @@ class ModelService : IModelService, IDisposable
 
         using (var model = modelMgr.UseModel())
         {
+            // Another model was opened while this one was parsed: what the parse did not
+            // update is all of that model
+            if (model.Path != path)
+                return Result.Ok;
+            // Code that was moved or renamed keeps what the user set on it. For a shared
+            // diagram that is a change of its files, written like an edit unless the files
+            // changed with the code (ModelSharing.MarkCarried).
+            var carried = RenameGuess.CarryOver(model, modelStructureService, out var renames);
             modelStructureService.ClearNotUpdated(model);
+            carried = carried with { IsRules = ruleRenames.Apply(model, path, renames) };
+            if (!carried.IsEmpty)
+            {
+                sharing.MarkCarried(carried);
+                // A carried hidden or dimmed state: the parse set the lines' visibility before
+                LineVisibility.Update(model);
+                model.BumpVisibilityVersion();
+            }
             PassThroughService.UpdatePassThroughFlags(model);
         }
+        MarkParsed(isAllParsed: changedKinds is null || !ModelPaths.IsWorkspace(path));
 
         applicationEvents.TriggerModelChanged();
         TriggerDerivedSave();
         applicationEvents.TriggerUIStateChanged();
+
+        // The parse can have brought the code that the shared files arrange (a branch switch
+        // changes both, a first clone has the files before the model)
+        await SyncSharedFilesInGateAsync(path, isAfterParse: true);
 
         // A refresh runs in the background, so say what it changed (nothing: stay quiet), and
         // whether that broke or made a cycle.
@@ -587,16 +647,6 @@ class ModelService : IModelService, IDisposable
         if (summaries.Length > 0)
             applicationEvents.TriggerInfoReported($"Model refreshed: {string.Join("; ", summaries)}.");
         return Result.Ok;
-    }
-
-    // Nothing saved here: nothing that was synced here either (a model deleted on this device
-    // only). With the baseline of the copy that is gone, the new parse looked like a change to
-    // push over the cloud copy. A saved model that is there and could not be read keeps its
-    // baseline: the read can have failed for now, and its cloud copy may be as unreadable.
-    async Task ForgetSyncedCopyIfNotSavedAsync(string path)
-    {
-        if (!await persistenceService.ExistsAsync(path))
-            await cloudCopyCheck.ForgetSyncedCopyAsync(path);
     }
 
     async Task<Result<ModelInfo>> ParseNewModelAsync(string path)
@@ -789,7 +839,14 @@ class ModelService : IModelService, IDisposable
                     return (roots, SlnxSourcesWithSlnInModel(m, roots));
                 })
                 : ([], new HashSet<string>());
-            var sourceLayouts = await ReadSourceModelsAsync(newRoots, slnInModel);
+            // Not their shared files when the workspace model has files of its own that the
+            // user has not decided about: on a fresh clone those are the diagram, and what
+            // the sources' files brought would look like a diagram of the user's own to ask about
+            var sourceLayouts = await ReadSourceModelsAsync(
+                newRoots,
+                slnInModel,
+                withFiles: newRoots.Count > 0 && !await sharing.HasUndecidedFilesAsync(path)
+            );
 
             // A refresh whose model was closed while it parsed (another one was opened) is not
             // of the model that is open now.
@@ -835,8 +892,17 @@ class ModelService : IModelService, IDisposable
                     // own layouts are brought in, which are kept).
                     if (!isRefresh)
                         RequireChildrenLayout(model);
-                    foreach (var (rootName, sourceModel) in sourceLayouts)
-                        SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
+                    foreach (var (rootName, savedModel, files) in sourceLayouts)
+                    {
+                        // The source's diagram is as its shared files say, on the code as it
+                        // is now; without files, as its own model was saved here
+                        if (SourceModelOf(model, rootName, savedModel, files) is not { } sourceModel)
+                            continue;
+                        var isRules = SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
+                        // For a shared workspace diagram what came along is written to its
+                        // files where they say nothing about those nodes (as a carry)
+                        sharing.MarkCarried(SourceLayout.Brought(model, rootName) with { IsRulesAdded = isRules });
+                    }
                     (isUpdatingItems, isNestPending) = (false, false);
                     if (isWorkspace)
                         NestSources(model);
@@ -881,26 +947,48 @@ class ModelService : IModelService, IDisposable
     // that was never opened on its own has none. An .slnx then has its .sln's (SourceLayout
     // maps the root's name), unless the workspace model had the .sln in it (slnInModel): its
     // projects keep their names and so the places the workspace model gave them.
-    async Task<IReadOnlyList<(string RootName, ModelDto Model)>> ReadSourceModelsAsync(
+    // What each source that is new in a workspace model brings: its own saved model, and its
+    // shared files when the repo has them (they go first, see where they are applied).
+    async Task<IReadOnlyList<(string RootName, ModelDto? Model, ModelFiles? Files)>> ReadSourceModelsAsync(
         IReadOnlyList<Parsing.ParsedSource> sources,
-        IReadOnlySet<string> slnInModel
+        IReadOnlySet<string> slnInModel,
+        bool withFiles
     )
     {
         var models = await Task.WhenAll(
             sources.Select(async source =>
-                (
-                    source.RootName,
-                    Model: await persistenceService.ReadAsync(source.Path) is ModelDto model ? model
-                    : !slnInModel.Contains(source.Path)
-                    && SlnxMigration.SlnPath(source.Path) is { } slnPath
-                    && await persistenceService.ReadAsync(slnPath) is ModelDto slnModel
-                        ? slnModel
-                    : null
-                )
-            )
+            {
+                var own = await persistenceService.ReadAsync(source.Path) is ModelDto model ? model : null;
+                var saved = own
+                    ?? (
+                        !slnInModel.Contains(source.Path)
+                        && SlnxMigration.SlnPath(source.Path) is { } slnPath
+                        && await persistenceService.ReadAsync(slnPath) is ModelDto slnModel
+                            ? slnModel
+                            : null
+                    );
+                // A solution migrated inside the workspace model keeps what the user set on
+                // its projects there: nothing is brought over them
+                var files =
+                    withFiles && !slnInModel.Contains(source.Path)
+                        ? await sharing.ReadSharedAsync(source.Path, hasOwnModel: saved is not null)
+                        : null;
+                return (source.RootName, Model: saved, Files: files);
+            })
         );
-        return [.. models.Where(m => m.Model is not null).Select(m => (m.RootName, m.Model!))];
+        return [.. models.Where(m => m.Model is not null || m.Files is not null)];
     }
+
+    // The source's diagram is as its shared files say, on the code as it is now; without
+    // files (or when they name its nodes another way than the workspace model), as its own
+    // model was saved here
+    static ModelDto? SourceModelOf(IModel model, string rootName, ModelDto? savedModel, ModelFiles? files) =>
+        files is not null
+        && !(savedModel is not null && SourceLayout.IsRootRenamed(savedModel, rootName))
+        && SourceLayout.Parsed(model, rootName) is { } parsed
+        && SourceLayout.IsAbout(files, parsed)
+            ? files.ApplyTo(parsed)
+            : savedModel;
 
     // The .slnx sources whose .sln the workspace model has in it (a migrated solution)
     IReadOnlySet<string> SlnxSourcesWithSlnInModel(IModel model, IReadOnlyList<Parsing.ParsedSource> sources) =>
@@ -1066,6 +1154,55 @@ class ModelService : IModelService, IDisposable
         return isMoved;
     }
 
+    public async Task<Result> TakeSourceDiagramAsync(string rootName)
+    {
+        var path = modelMgr.ModelPath;
+        Result result = new Error("Another model was opened.");
+        await InRefreshGateAsync(path, async () =>
+        {
+            var sourcePath = modelMgr.WithModel(m =>
+                IsSourceRoot(m, rootName)
+                    ? SourceChoicesOf(m)
+                        .FirstOrDefault(c =>
+                            m.WorkspaceSources.Any(s => s.RootName == rootName && IsSameKey(s.Path, c.Key))
+                        )
+                        ?.Path
+                    : null
+            );
+            if (sourcePath is null)
+            {
+                result = new Error("The source is no longer in this model.");
+                return;
+            }
+
+            var read = await ReadSourceModelsAsync(
+                [new Parsing.ParsedSource(sourcePath, rootName)],
+                new HashSet<string>(),
+                withFiles: true
+            );
+            using (var model = modelMgr.UseModel())
+            {
+                var (_, savedModel, files) = read.FirstOrDefault();
+                if (SourceModelOf(model, rootName, savedModel, files) is not { } sourceModel)
+                {
+                    result = new Error(
+                        "This source has no diagram of its own yet: neither shared in the repo nor opened here."
+                    );
+                    return;
+                }
+                SourceLayout.Apply(model, modelStructureService, sourceModel, rootName);
+                PassThroughService.UpdatePassThroughFlags(model);
+            }
+
+            applicationEvents.TriggerModelChanged();
+            applicationEvents.TriggerUIStateChanged();
+            CheckLineVisibility();
+            TriggerSave();
+            result = Result.Ok;
+        });
+        return result;
+    }
+
     // Nests the sources (under the model lock), or leaves it to the parse that is putting in its
     // items (isUpdatingItems)
     bool NestSourcesNowOrAfterParse(IModel model)
@@ -1119,34 +1256,13 @@ class ModelService : IModelService, IDisposable
         }
     }
 
-    // The user edited the model: it is saved, and marked as edited since its last sync
-    // (Model.HasUserEdits). What the app itself makes of the model (a parse, a layout, a
-    // correction on load) is saved with TriggerDerivedSave instead: marked as an edit, it could
-    // be in conflict with the cloud copy, which is the user's to resolve.
+    // The user edited the model: it is saved, and written to the repo's files of a shared
+    // model. What the app itself makes of the model (a parse, a layout, a correction on load)
+    // is saved with TriggerDerivedSave instead, which writes no files.
     public void TriggerSave()
     {
-        // Marked and stamped as one step for MarkSynced (the server host has threads): between
-        // the two, a sync that just finished saw the old stamp and cleared the new mark.
-        using var model = modelMgr.UseModel();
-        model.HasUserEdits = true;
+        sharing.MarkEdited();
         TriggerDerivedSave();
-    }
-
-    public bool? HasUserEdits => modelMgr.WithModel(m => m.HasUserEdits);
-
-    public ModelContentStamp? MarkSynced(ModelContentStamp syncedStamp)
-    {
-        using var model = modelMgr.UseModel();
-        // An edit made while the sync was on its way is not synced
-        if (ContentStamp != syncedStamp)
-            return null;
-        if (model.HasUserEdits == false)
-            return syncedStamp;
-
-        // The stamp of this save, not the stamp as it is read after it: that one can be of a
-        // change made since (a parse that ended on another thread), which is not synced.
-        model.HasUserEdits = false;
-        return syncedStamp with { Saves = TriggerDerivedSave(isLayoutOnly: true) };
     }
 
     // A layout the app refined (LayoutRefineService)
@@ -1185,6 +1301,8 @@ class ModelService : IModelService, IDisposable
         }
 
         SaveModelAsync(modelPath, modelData, request).RunInBackground();
+        if (sharing.IsWritePending)
+            SyncSharedFilesAsync().RunInBackground();
     }
 
     async Task SaveModelAsync(string modelPath, ModelDto modelData, long request)
@@ -1272,25 +1390,123 @@ class ModelService : IModelService, IDisposable
     void UpdateSaveStatus() =>
         saveStatusService.SetPending(savedRequests < saveRequests || savedViewRequests < viewSaveRequests);
 
-    async Task<ModelInfo> LoadCachedModelDataAsync(string path, ModelDto modelDto, bool isSavedHere = false)
+    public SharingState Sharing => sharing.State;
+
+    public Task<Result<RepoHead>> GetRepoHeadAsync(string path) => sharing.GetHeadAsync(path);
+
+    // Waits for a parse of the model to end: a model that is replaced in the middle of one
+    // (by what the files say) would lose what the parse had passed.
+    public async Task SyncSharedFilesAsync()
     {
+        var path = modelMgr.ModelPath;
+        if (path == "")
+            return;
+        await InRefreshGateAsync(path, () => SyncSharedFilesInGateAsync(path));
+    }
+
+    public async Task SyncSharedFilesIfChangedAsync()
+    {
+        if (await sharing.HaveFilesChangedAsync(modelMgr.ModelPath))
+            await SyncSharedFilesAsync();
+    }
+
+    public async Task<Result> ShareInRepoAsync()
+    {
+        var path = modelMgr.ModelPath;
+        Result result = new Error("Another model was opened.");
+        await InRefreshGateAsync(path, async () => result = await sharing.ShareAsync(path));
+        return result;
+    }
+
+    readonly RenamedRefs.Renames ruleRenames = new();
+
+    public async Task<MissingCode> GetSharedMissingCodeAsync() =>
+        new(await sharing.GetMissingCodeAsync(modelMgr.ModelPath), isParsedClean);
+
+    public async Task<Result> RemoveSharedMissingCodeAsync(IReadOnlyCollection<string> names)
+    {
+        var path = modelMgr.ModelPath;
+        Result result = new Error("Another model was opened.");
+        await InRefreshGateAsync(path, async () =>
+        {
+            result = await sharing.RemoveMissingCodeAsync(path, names);
+            await SyncSharedFilesInGateAsync(path);
+        });
+        return result;
+    }
+
+    public async Task SetSharingChoiceAsync(SharingChoice choice)
+    {
+        var path = modelMgr.ModelPath;
+        await sharing.SetChoiceAsync(path, choice);
+        await InRefreshGateAsync(path, () => SyncSharedFilesInGateAsync(path));
+    }
+
+    // Runs the action when no parse is changing the model at the path, if that is still the
+    // open model then.
+    async Task InRefreshGateAsync(string path, Func<Task> actionAsync)
+    {
+        if (firstParse is var parse && parse.Path == path)
+            await parse.End;
+        await refreshGate.WaitAsync();
+        try
+        {
+            if (modelMgr.ModelPath == path)
+                await actionAsync();
+        }
+        finally
+        {
+            refreshGate.Release();
+        }
+    }
+
+    // Called where no parse can change the model meanwhile: with the refresh gate, in the first
+    // parse of a model, or before a model's first refresh starts.
+    // isAfterParse: a parse has just changed what the model is made of.
+    // What the files change in the model is saved, and the cloud sync finds it in the model
+    // (it compares the model's rules and layout with what it last synced).
+    async Task SyncSharedFilesInGateAsync(string path, bool isAfterParse = false)
+    {
+        bool isParseNeeded = await sharing.SyncAsync(path, isAfterParse ? isParsedClean : null, async modelDto =>
+        {
+            await LoadCachedModelDataAsync(path, modelDto);
+            TriggerDerivedSave();
+        });
+        // The files changed what the model is parsed from (a teammate took test projects in)
+        if (isParseNeeded)
+            RefreshAsync().RunInBackground();
+    }
+
+    // A parse succeeded. isAllParsed: of all the model's sources, not only the ones whose
+    // files changed (the others are then as they were).
+    void MarkParsed(bool isAllParsed)
+    {
+        using var model = modelMgr.UseModel();
+        isParsedClean = model.ParseProblems.Count == 0 && (isAllParsed || isParsedClean);
+    }
+
+    async Task<ModelInfo> LoadCachedModelDataAsync(string path, ModelDto modelDto) =>
+        (await LoadCachedModelDataAsync(path, _ => modelDto))!;
+
+    // made: the model to load, made from the open one while nothing else can change it, or
+    // null to leave the open one (the answer is then null).
+    async Task<ModelInfo?> LoadCachedModelDataAsync(string path, Func<IModel, ModelDto?> made)
+    {
+        ModelDto modelDto;
         using (var model = modelMgr.UseModel())
         {
+            if (made(model) is not ModelDto dto)
+                return null;
+            modelDto = dto;
             model.Clear();
             model.SetFromDto(path, modelDto);
         }
 
         bool isChangedByLoad = await Task.Run(() => SetNodeAndLinkDtos(modelDto));
         BumpContentVersion();
+        // The loaded model is not the saved one, and nobody changed it: it is saved as it is now
         if (isChangedByLoad)
-        {
-            // The loaded model is not the saved one, and nobody changed it: it is saved as it
-            // is now, and the cloud sync is told (before the events below start its check of
-            // the model).
             TriggerDerivedSave();
-            if (isSavedHere)
-                await cloudCopyCheck.AcceptLoadChangeAsync(path, modelDto);
-        }
 
         // Compute line visibility before triggering the render so the first cached tile
         // uses correct hidden state (lines to hidden nodes must render as hidden).

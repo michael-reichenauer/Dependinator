@@ -43,6 +43,7 @@ class StructureService(ILineService linesService) : IStructureService
 
             node.Update(parsedNode);
             node.UpdateStamp = model.UpdateStamp;
+            node.AddedStamp = model.UpdateStamp;
 
             model.TryAddNode(node);
             parent.AddChild(node);
@@ -358,9 +359,16 @@ class StructureService(ILineService linesService) : IStructureService
         foreach (var link in links)
             model.RemoveLink(link);
 
+        // Never the root: every node is in it. It has no children in a model that was just
+        // cleared for a load (a refresh of the model before it can end at that moment), and
+        // without it the next node added looks for its parents for ever.
         var nodes = model
             .Nodes.Values.Where(n =>
-                !n.IsManual && n.UpdateStamp != model.UpdateStamp && n.Children.Count == 0 && !HasParsedLinks(n)
+                !n.IsManual
+                && !n.IsRoot
+                && n.UpdateStamp != model.UpdateStamp
+                && n.Children.Count == 0
+                && !HasParsedLinks(n)
             )
             .ToList();
         Log.Info($"Remove {nodes.Count} nodes");

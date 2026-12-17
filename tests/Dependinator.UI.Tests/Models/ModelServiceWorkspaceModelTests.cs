@@ -26,6 +26,7 @@ public class ModelServiceWorkspaceModelTests
     readonly Mock<IModelListService> modelListService = new();
     readonly Mock<IParserService> parserService = new();
     readonly Mock<IPersistenceService> persistenceService = new();
+    readonly Mock<Dependinator.UI.Modeling.Sharing.IModelSharing> sharing = new();
     readonly Mock<IApplicationEvents> applicationEvents = new();
     readonly List<SolutionParseOptions> parsedOptions = [];
     bool isParserUnreachable; // The parse fails as a whole
@@ -96,7 +97,7 @@ public class ModelServiceWorkspaceModelTests
             Mock.Of<IProgressService>(),
             Mock.Of<IVsCodeSendService>(),
             Mock.Of<ISaveStatusService>(),
-            Mock.Of<ICloudCopyCheck>()
+            sharing.Object
         );
 
     [Fact]
@@ -603,6 +604,56 @@ public class ModelServiceWorkspaceModelTests
         });
     }
 
+    // A teammate shared the solution's diagram in the repo: its files say what it looks like,
+    // also on a device where the solution's own model was never opened
+    [Fact]
+    public async Task LoadAsync_ShouldBringTheLayoutOfASourcesSharedFiles()
+    {
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        modelMgr.WithModel(m =>
+        {
+            var core = m.Nodes[NodeId.FromName("Core")];
+            Assert.Equal("The core", core.Alias);
+            Assert.True(core.IsChildrenLayoutCustomized);
+            Assert.Equal(Rect.None, m.Nodes[NodeId.FromName("web.main*ts")].Boundary);
+        });
+        // A shared workspace diagram gets what came along written to its own files
+        sharing.Verify(s =>
+            s.MarkCarried(
+                It.Is<RenameGuess.Carried>(c =>
+                    c.Nodes.Contains("Core") && c.Nodes.Contains("App*sln") && !c.Nodes.Contains("web.main*ts")
+                )
+            )
+        );
+    }
+
+    // The user arranged the solution in its own model and has not said whether to use the
+    // team's files for it: opening that model asks, so the own diagram is what comes along.
+    // And a workspace model with undecided files of its own takes no source's files at all
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LoadAsync_ShouldNotBringASourcesSharedFiles_WhenTheUserHasNotDecided(bool isWorkspaceUndecided)
+    {
+        var teams = SolutionModel("App*sln");
+        teams = teams with { Nodes = [.. teams.Nodes.Select(n => n.Alias is null ? n : n with { Alias = "Team" })] };
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(teams);
+        persistenceService.Setup(p => p.ReadAsync(Solution)).ReturnsAsync(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+        sharing.Setup(s => s.ReadSharedAsync(Solution, true)).ReturnsAsync(isWorkspaceUndecided ? files : null);
+        sharing.Setup(s => s.HasUndecidedFilesAsync(ModelPath)).ReturnsAsync(isWorkspaceUndecided);
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        Assert.Equal("The core", modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
+    }
+
     // The solution was migrated to .slnx after the user laid it out as an .sln: the .slnx has no
     // model of its own yet, so it brings the .sln's, and the workspace model's choice for the .sln
     const string Slnx = "/repo/App.slnx";
@@ -709,6 +760,134 @@ public class ModelServiceWorkspaceModelTests
 
         Assert.Null(modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
         persistenceService.Verify(p => p.ReadAsync(Solution), Times.Never);
+    }
+
+    // The rules of the solution's own model are rules of its code in the workspace model too,
+    // but for the ones that name what is not in the solution (the workspace's own Externals)
+    [Fact]
+    public async Task LoadAsync_ShouldBringTheRulesOfASourcesOwnModel()
+    {
+        persistenceService
+            .Setup(p => p.ReadAsync(Solution))
+            .ReturnsAsync(
+                SolutionModel("App*sln") with
+                {
+                    Rules =
+                    [
+                        new RuleDto
+                        {
+                            From = "Core",
+                            To = "Core.Type",
+                            Reason = "Why",
+                        },
+                        new RuleDto { From = "Core", To = "fs" },
+                    ],
+                    KindRules =
+                    [
+                        new RuleDto
+                        {
+                            From = "Core",
+                            To = "Core",
+                            Kind = (int)RuleKind.NoCycles,
+                        },
+                    ],
+                    AcceptedCycles =
+                    [
+                        new AcceptedCycleDto
+                        {
+                            Container = "App*sln",
+                            Members = ["Core"],
+                            Reason = "Fine",
+                        },
+                    ],
+                }
+            );
+        using var modelService = CreateModelService();
+
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal(
+                [new ArchitectureRule("Core", "Core.Type"), ArchitectureRule.ForNode(RuleKind.NoCycles, "Core")],
+                m.Rules
+            );
+            Assert.Equal("Why", m.Rules[0].Reason);
+            Assert.Equal("Fine", Assert.Single(m.AcceptedCycles).Reason);
+        });
+        sharing.Verify(s => s.MarkCarried(It.Is<RenameGuess.Carried>(c => c.IsRulesAdded && !c.IsRules)));
+    }
+
+    // Later changes of a source's own diagram come only when the user asks for them
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldArrangeTheSourceAsItsOwnModel_AndAddItsRules()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+        modelMgr.WithModel(m => m.AddRule(new ArchitectureRule("web", "Core")));
+        persistenceService
+            .Setup(p => p.ReadAsync(Solution))
+            .ReturnsAsync(SolutionModel("App*sln") with { Rules = [new RuleDto { From = "Core", To = "Core.Type" }] });
+        sharing.Invocations.Clear();
+
+        AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
+
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal("The core", m.Nodes[NodeId.FromName("Core")].Alias);
+            Assert.Equal(new Rect(20, 20, 100, 100), m.Nodes[NodeId.FromName("Core")].Boundary);
+            // The workspace model's own rules stay
+            Assert.Equal([new ArchitectureRule("web", "Core"), new ArchitectureRule("Core", "Core.Type")], m.Rules);
+        });
+        // It is the user's edit: saved, and written to the files of a shared workspace diagram
+        sharing.Verify(s => s.MarkEdited());
+    }
+
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldTakeTheSourcesSharedFiles_BeforeItsSavedModel()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+
+        AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
+
+        Assert.Equal("The core", modelMgr.WithModel(m => m.Nodes[NodeId.FromName("Core")].Alias));
+    }
+
+    // The web project is shown inside the solution (it is in its folder), but it is a source
+    // of its own: the solution's files say nothing about it, which must not reset it
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldLeaveASourceShownInsideAsItIs()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal("App*sln", m.Nodes[NodeId.FromName("web")].Parent.Name);
+            m.Nodes[NodeId.FromName("web.main*ts")].SetAlias("Main");
+        });
+        var files = Dependinator.UI.Modeling.Sharing.ModelFiles.Of(SolutionModel("App*sln"));
+        sharing.Setup(s => s.ReadSharedAsync(Solution, false)).ReturnsAsync(files);
+
+        AssertOk(await modelService.TakeSourceDiagramAsync("App*sln"));
+
+        modelMgr.WithModel(m =>
+        {
+            Assert.Equal("The core", m.Nodes[NodeId.FromName("Core")].Alias);
+            Assert.Equal("Main", m.Nodes[NodeId.FromName("web.main*ts")].Alias);
+        });
+    }
+
+    [Fact]
+    public async Task TakeSourceDiagramAsync_ShouldReturnError_WhenTheSourceHasNoDiagramOfItsOwn()
+    {
+        using var modelService = CreateModelService();
+        AssertOk(await modelService.LoadAsync(ModelPath));
+
+        AssertError(await modelService.TakeSourceDiagramAsync("App*sln"));
+        AssertError(await modelService.TakeSourceDiagramAsync("Core"));
     }
 
     // A line the user routed in the solution's own model keeps its points

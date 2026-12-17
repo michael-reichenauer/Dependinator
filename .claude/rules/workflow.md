@@ -74,9 +74,10 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   hardcoded to `/workspaces/Dependinator`, the devcontainer path. In a cloud session (repo at
   `/home/user/Dependinator`) the dev host shows "Solution file not found" and `record-demo` waits
   for a model that never comes: `mkdir -p /workspaces && ln -sfn /home/user/Dependinator
-  /workspaces/Dependinator` first. The README images (`docs/images/hero.png`, `bicep.png`) can be
-  re-shot with a Playwright script that searches a node and steps the wheel zoom, saving a
-  screenshot per step to pick from (zoom drifts away from the pointer as containers open).
+  /workspaces/Dependinator` first. The README image (`docs/images/bicep.png`; the READMEs start with the
+  demo animation, `docs/images/demo.webp`, since Dec 17) can be re-shot with a Playwright script
+  that searches a node and steps the wheel zoom, saving a screenshot per step to pick from (zoom
+  drifts away from the pointer as containers open).
 - In GitHub Codespaces a 2-core/8 GB machine is too small for `./scripts/e2e` (Nov 19): when
   available memory falls under ~1 GB the Codespaces host sends SIGTERM to processes in the
   container (seen with `strace`: `si_pid=0`, no kernel OOM kill), so the app logs "Application is
@@ -189,6 +190,27 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   root, starting on Automatic). Moving nodes inside a source by hand was ruled out: the parser
   owns that tree.
   Then the Go parser (the TypeScript helper approach, `go/packages`).
+- **Sharing a diagram through the repo, next** (`docs/notes/MODEL-FILES.md`, design doc
+  https://claude.ai/artifact/Xz9ESSxw857qJ5jq4UY4xA, Michael's decisions Dec 15 and 16): phase 1
+  (Dec 16) is the user's part of a model as two texts (`Modeling/Sharing/`: `ModelFiles`,
+  `RulesFile`, `LayoutFile`). Phase 2 (Dec 16): the files in `.dependinator/` (`ModelSharing`,
+  Core's `IModelFilesService`, `SharingDialog`, `SharingIndicator`), shared by a deliberate
+  "Share in the Repo", personal per model, a question when the team's files arrive beside an
+  own diagram. Cannot be tried in a cloud session: Michael checks VS Code, two branches and a
+  merge. Left open is listed in the note. Phase 3, part 1 (Dec 16): the cloud keeps a parsed
+  snapshot (one way) and the user's part (rules and layout, merged line by line, no conflict
+  dialog; the ui rules, "Cloud sync"). Part 2 (Dec 16): a snapshot and the edits name their
+  branch, the browser app shows which branch and commit its picture is of, and VS Code holds
+  back edits made on another branch until the user takes them (only for a diagram shared in
+  the repo; cannot be tried in a cloud session). Phase 4 (Dec 16): a refresh carries the
+  user's part of a node over to the node its code was moved or renamed to (`RenameGuess`,
+  for every model), and the sharing dialog lists and removes the layout file's lines about
+  code that is gone; rules and the labels and bends of lines follow a renamed node too
+  (`RenamedRefs`), and a source new in a workspace model brings what its shared files say
+  (`SourceLayout.Parsed`), with its rules, and its own diagram again on request (the source
+  root's "Take Its Own Diagram …"). Michael closed or postponed the rest of the open list
+  (Dec 16, the note's last section: do not re-propose the closed ones). Decided: one line per arranged container, hidden nodes shared, rules
+  in a file of their own, no backward compatibility.
 - **AI bulk review** of all or selected open cycles, each answer still signed off by the user.
   Settle first: a cost and time estimate (cents and up to a minute per cycle, ~2 at a time), the
   sign-off UX (verdict badges, a "Next" button), the paste route, cancellation.

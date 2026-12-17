@@ -769,6 +769,35 @@ Extension versions: 0.5.x (Jan–Mar), 0.8.x (Jul–Oct 6), then one minor bump 
   user's edits since the last sync (`Model.HasUserEdits`): without edits a newer cloud copy is
   pulled, and what a parse made is pushed only when the structure is new
   (`GetStructureHash`). Rules in `.claude/rules/ui.md`.
+- **The user's part of a model as two texts (Dec 16).** The first step towards sharing a diagram
+  through the repo (`docs/notes/MODEL-FILES.md`): `ModelFiles` writes what people decided as a
+  rules text and a layout text, one sorted JSON line per subject so that a git merge cannot
+  break them, and applies them to a model made from the code alone.
+- **Share a diagram through the repo (Dec 16).** "Share in the Repo" (Export menu, and an app bar
+  indicator once a diagram has something to share) keeps a model's layout and rules as two
+  files in `.dependinator/` at the repo root (`ModelSharing`, Core's `IModelFilesService`):
+  written with every edit, read again when a pull or a branch switch changes them. A diagram
+  can stay personal, and the app asks when the team's files arrive beside one the user arranged.
+- **Cloud sync without conflicts (Dec 16).** The cloud keeps a model as a parsed snapshot and
+  the user's part (rules and layout, the same two texts as the repo files). A device that
+  parses the model sends the snapshot and a device that only shows it takes it; rules and
+  layout go both ways and are merged line by line, so an edit in the browser app and one in
+  VS Code both stay. The "Sync Conflict" dialog, the content hash baselines and the
+  `HasUserEdits` mark are gone (`AppCloudSyncService.SyncModelAsync`, `CloudSyncMark`).
+- **Moved and renamed code keeps its look (Dec 16).** A refresh guesses which new node is
+  one that is gone (same short name and type, a renamed namespace by its children) and
+  carries the alias, colors, icon, visibility and arrangement over (`RenameGuess`); rules,
+  allowed dependencies, accepted cycles and the labels and bends of lines follow. The
+  Shared in the Repo dialog lists the layout file's lines about code that is gone and
+  removes them on request.
+- **A workspace model takes its sources' shared diagrams (Dec 16).** A source that is new
+  in the model of the whole workspace looks as its shared files in `.dependinator/` say,
+  also where its own model was never opened, and brings the rules about its own code. A
+  source root's menu has "Take Its Own Diagram …" to take them again later.
+- **Branches in cloud sync (Dec 16).** The cloud copy names the branch and commit it was
+  parsed from, and the browser app's sync menu says which code its picture is of. Edits made
+  of another branch than the one checked out are not written into a shared diagram's files
+  by themselves: they wait, and the sync menu offers to take them here (`WaitingEdits`).
 - **Model handling.**
   - Saves are debounced and model locking lives in `ModelMgr` (Mar).
   - New empty model, delete model and reload (Jul).

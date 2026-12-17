@@ -19,11 +19,9 @@ interface IModel : IDisposable
     // Whether test projects are included when this model's solution is parsed.
     bool IncludeTestProjects { get; set; }
 
-    // Whether the user has edited the model since it was last synced with its cloud copy, as
-    // opposed to what a parse or a layout made of it. The cloud sync goes by it: only a model
-    // the user edited can be in conflict with its cloud copy, anything else gives way to the
-    // newer copy. Null: not known (a model saved before the mark existed), which counts as edited.
-    bool? HasUserEdits { get; set; }
+    // What the model and its cloud copy had in common at their last sync (CloudSyncMark); null
+    // for a model that was never synced, such as one just made by a parse.
+    CloudSyncMark? CloudSync { get; set; }
 
     // For a workspace model: the user's choice of the sources it is made of (empty until chosen).
     IReadOnlyList<WorkspaceSource> WorkspaceSources { get; set; }
@@ -142,7 +140,7 @@ class Model : IModel
     public double Zoom { get; set; } = 0;
     public Pos Offset { get; set; } = Pos.None;
     public bool IncludeTestProjects { get; set; }
-    public bool? HasUserEdits { get; set; } = false;
+    public CloudSyncMark? CloudSync { get; set; }
     public IReadOnlyList<WorkspaceSource> WorkspaceSources { get; set; } = [];
 
     public Node Root { get; private set; } = null!;
@@ -264,7 +262,7 @@ class Model : IModel
             Offset = Offset,
             ViewRect = ViewRect,
             IncludeTestProjects = IncludeTestProjects,
-            HasUserEdits = HasUserEdits,
+            CloudSync = CloudSync,
             WorkspaceSources =
             [
                 .. WorkspaceSources.Select(s => new WorkspaceSourceDto
@@ -332,6 +330,7 @@ class Model : IModel
                         LabelPosition = l.HasLabel && l.IsLabelMoved ? l.LabelPosition : null,
                         Source = l.HasLabel ? l.Source.Name : null,
                         Target = l.HasLabel ? l.Target.Name : null,
+                        Ends = new(l.Source.Name, l.Target.Name, l.IsInheritance),
                     }),
                 // A pending label is kept while both its nodes exist (the line may come back);
                 // one whose node is gone is dropped here.
@@ -364,7 +363,7 @@ class Model : IModel
         Offset = modelDto.Offset;
         ViewRect = modelDto.ViewRect;
         IncludeTestProjects = modelDto.IncludeTestProjects;
-        HasUserEdits = modelDto.HasUserEdits;
+        CloudSync = modelDto.CloudSync;
         WorkspaceSources =
         [
             .. modelDto.WorkspaceSources.Select(s => new WorkspaceSource(
@@ -376,15 +375,33 @@ class Model : IModel
             )),
         ];
         rules.Clear();
-        rules.AddRange(
-            modelDto
+        rules.AddRange(RulesOf(modelDto));
+        dismissedRules.Clear();
+        dismissedRules.AddRange(DismissedRulesOf(modelDto));
+        allowedViolations.Clear();
+        allowedViolations.AddRange(AllowedViolationsOf(modelDto));
+        RulesVersion++;
+        acceptedCycles.Clear();
+        acceptedCycles.AddRange(AcceptedCyclesOf(modelDto));
+        AcceptedCyclesVersion++;
+        SetParseProblems([
+            .. modelDto.ParseProblems.Select(p => new ParseProblem(p.Message, p.ErrorCount, p.NodeName, p.Source)),
+        ]);
+        // Nodes and links will be set by model service in separate worker thread
+    }
+
+    // The rules and what goes with them as a saved model has them (also read by SourceLayout)
+    internal static IReadOnlyList<ArchitectureRule> RulesOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .Rules.Select(r => new ArchitectureRule(r.From, r.To, r.Reason ?? ""))
                 .Concat(modelDto.KindRules.Select(ToRule).OfType<ArchitectureRule>())
-                .Distinct()
-        );
-        dismissedRules.Clear();
-        dismissedRules.AddRange(
-            modelDto
+                .Distinct(),
+        ];
+
+    internal static IReadOnlyList<DismissedRule> DismissedRulesOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .DismissedRules.Select(r => DismissedRule.Of(new ArchitectureRule(r.From, r.To), r.Reason ?? ""))
                 .Concat(
                     modelDto
@@ -393,11 +410,12 @@ class Model : IModel
                         )
                         .OfType<DismissedRule>()
                 )
-                .Distinct()
-        );
-        allowedViolations.Clear();
-        allowedViolations.AddRange(
-            modelDto
+                .Distinct(),
+        ];
+
+    internal static IReadOnlyList<AllowedViolation> AllowedViolationsOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .AllowedViolations.Select(a => new AllowedViolation(
                     a.From,
                     a.To,
@@ -407,26 +425,20 @@ class Model : IModel
                     a.IsToFix
                 ))
                 .Concat(modelDto.KindAllowedViolations.Select(ToAllowed).OfType<AllowedViolation>())
-                .DistinctBy(a => (a.RuleKind, a.FromName, a.ToName, a.LayersKey, a.SourceName, a.TargetName))
-        );
-        RulesVersion++;
-        acceptedCycles.Clear();
-        acceptedCycles.AddRange(
-            modelDto
+                .DistinctBy(a => (a.RuleKind, a.FromName, a.ToName, a.LayersKey, a.SourceName, a.TargetName)),
+        ];
+
+    internal static IReadOnlyList<AcceptedCycle> AcceptedCyclesOf(ModelDto modelDto) =>
+        [
+            .. modelDto
                 .AcceptedCycles.Select(a => new AcceptedCycle(a.Container, a.Members, a.Reason ?? "", a.IsToFix))
-                .Distinct()
-        );
-        AcceptedCyclesVersion++;
-        SetParseProblems([
-            .. modelDto.ParseProblems.Select(p => new ParseProblem(p.Message, p.ErrorCount, p.NodeName, p.Source)),
-        ]);
-        // Nodes and links will be set by model service in separate worker thread
-    }
+                .Distinct(),
+        ];
 
     // A rule of another kind than "must not use" (ModelDto.KindRules); null for a kind this version
     // does not know (skipped, like an older version skips them all). Layers without their list are
     // the top and bottom layer.
-    static ArchitectureRule? ToRule(RuleDto r)
+    internal static ArchitectureRule? ToRule(RuleDto r)
     {
         var kind = (RuleKind)r.Kind;
         if (kind == RuleKind.MustNotUse || !Enum.IsDefined(kind))
@@ -441,7 +453,7 @@ class Model : IModel
         return new ArchitectureRule(r.From, r.To, r.Reason ?? "", kind);
     }
 
-    static AllowedViolation? ToAllowed(AllowedViolationDto a)
+    internal static AllowedViolation? ToAllowed(AllowedViolationDto a)
     {
         var kind = (RuleKind)a.RuleKind;
         if (kind == RuleKind.MustNotUse || !Enum.IsDefined(kind))
@@ -463,7 +475,7 @@ class Model : IModel
                 Properties = dto.Properties with { ProjectFolder = null },
             };
 
-    static RuleDto ToDto(ArchitectureRule r) =>
+    internal static RuleDto ToDto(ArchitectureRule r) =>
         new()
         {
             From = r.FromName,
@@ -473,7 +485,7 @@ class Model : IModel
             Layers = r.Kind == RuleKind.Layers ? r.NodeNames : null,
         };
 
-    static AllowedViolationDto ToDto(AllowedViolation a) =>
+    internal static AllowedViolationDto ToDto(AllowedViolation a) =>
         new()
         {
             From = a.FromName,
@@ -526,7 +538,7 @@ class Model : IModel
         // Must reset: Clear runs before a model is loaded, and on the uncached path the parse
         // happens before SetFromDto, so a stale value would leak into the next model's parse.
         IncludeTestProjects = false;
-        HasUserEdits = false; // A model made by a parse has none
+        CloudSync = null; // A model made by a parse has none
         WorkspaceSources = [];
         rules.Clear();
         dismissedRules.Clear();

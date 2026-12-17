@@ -2,6 +2,7 @@
 @using Dependinator.Core.Shared
 @using Dependinator.UI.Modeling
 @using Dependinator.UI.Modeling.Commands
+@using Dependinator.UI.Modeling.Sharing
 
 @inject ICanvasService canvasService
 @inject Dependinator.UI.Modeling.Models.IModelMgr modelMgr
@@ -124,6 +125,17 @@
                              data-testid="menu-copy-view-link">
                     Link to Current View
                 </MudMenuItem>
+
+                @if (modelService.Sharing is { Status: not SharingStatus.Unavailable } sharing)
+                {
+                    <MudMenuItem IconColor="Color.Secondary" Icon="@Icons.Material.Outlined.Group"
+                                 OnClick="() => SharingDialog.ShowAsync(dialogService)"
+                                 title="Keeps this diagram's layout and rules as files in the repo, for your team."
+                                 data-testid="menu-share-in-repo">
+                        @(sharing.Status == SharingStatus.Shared ? "Shared in the Repo …" : "Share Diagram in the Repo …")
+                    </MudMenuItem>
+                }
+
             </MudMenu>
 
             <MudMenu Label="View" PopoverClass="@MenuClass" data-testid="menu-view">
@@ -406,6 +418,7 @@
 
     <ProblemIndicator OnShowCycles="panelService.ShowCycles" OnShowRules="panelService.ShowRules" />
     <HiddenNodesIndicator OnToggle="ToggleHiddenNodes" />
+    <SharingIndicator />
 
     @* Help is the last button, where it is easy to find; the indicators come and go before it. *@
     <MudHidden Breakpoint="Breakpoint.SmAndDown">

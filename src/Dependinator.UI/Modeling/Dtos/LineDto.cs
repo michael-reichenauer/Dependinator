@@ -34,4 +34,12 @@ record LineDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public string? Target { get; init; }
+
+    // The line's end nodes, as the model that made the DTO knows them, for the model's layout
+    // file (Sharing.LayoutFile), which names a line by its ends: the id is a hash of them. Never
+    // saved (so the content hash of a saved model is what it was), and null in a DTO that was read.
+    [JsonIgnore]
+    public LineEndsDto? Ends { get; init; }
 }
+
+record LineEndsDto(string Source, string Target, bool IsInheritance);

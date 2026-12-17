@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Re-records the VS Code extension demo gif
-# (src/Dependinator.VsCodeExt/resources/demo.gif).
+# Re-records the demo animation of the READMEs
+# (docs/images/demo.webp).
 #
 # The demo scenario itself is scripted in scripts/record-demo.mjs — edit the
-# steps there and re-run this script to regenerate the gif.
+# steps there and re-run this script to regenerate it.
 #
-# Requires: ffmpeg, and the globally installed @playwright/cli (provides the
+# Requires: ffmpeg, img2webp (apt install webp), and the globally installed @playwright/cli (provides the
 # playwright module + browsers; installed by .devcontainer/post-create.sh).
 # Starts Dependinator.Web on :5000 if it is not already running.
 set -eu
 cd "$(dirname "$0")/.."
 
 command -v ffmpeg > /dev/null || { echo "error: ffmpeg is required"; exit 1; }
+command -v img2webp > /dev/null || { echo "error: img2webp is required (apt install webp)"; exit 1; }
 
 NODE_PATH="$(npm root -g)/@playwright/cli/node_modules"
 export NODE_PATH

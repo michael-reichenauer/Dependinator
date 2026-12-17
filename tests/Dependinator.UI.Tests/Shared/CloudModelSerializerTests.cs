@@ -35,88 +35,34 @@ public class CloudModelSerializerTests
         Assert.Equal(modelDto.ViewRect, roundTrippedModel.ViewRect);
     }
 
+    // The hash of a snapshot is of what the model is made of: a device that parses the model
+    // sends the snapshot again when that changed, and one that shows it takes it then.
     [Fact]
-    public void GetContentHash_ShouldDifferWhenIncludeTestProjectsDiffers()
+    public void CreateDocument_HashShouldBeTheStructureHash()
     {
-        // The option must be part of the hash, otherwise flipping it would never mark the model
-        // as changed and the new value would never sync.
-        ModelDto dto1 = new()
+        ModelDto modelDto = Model([Node("App"), Node("App.Core", parent: "App")]) with
         {
-            Name = "test",
-            Nodes = [],
-            Links = [],
-        };
-        ModelDto dto2 = dto1 with { IncludeTestProjects = true };
-
-        Assert.NotEqual(CloudModelSerializer.GetContentHash(dto1), CloudModelSerializer.GetContentHash(dto2));
-    }
-
-    [Fact]
-    public void GetContentHash_ShouldIgnoreViewStateFields()
-    {
-        ModelDto dto1 = new()
-        {
-            Name = "test",
-            Zoom = 1.5,
-            Offset = new Pos(10, 20),
-            ViewRect = new Rect(1, 2, 3, 4),
-            Nodes = [],
-            Links = [],
-        };
-        ModelDto dto2 = new()
-        {
-            Name = "test",
-            Zoom = 3.0,
-            Offset = new Pos(99, 99),
-            ViewRect = new Rect(5, 6, 7, 8),
-            Nodes = [],
-            Links = [],
-        };
-
-        Assert.Equal(CloudModelSerializer.GetContentHash(dto1), CloudModelSerializer.GetContentHash(dto2));
-    }
-
-    [Fact]
-    public void CreateDocument_HashShouldMatchGetContentHash()
-    {
-        ModelDto modelDto = new()
-        {
-            Name = "test",
             Zoom = 2.0,
-            Offset = new Pos(5, 5),
-            ViewRect = new Rect(1, 1, 10, 10),
-            Nodes = [],
-            Links = [],
+            Offset = new Pos(10, 20),
         };
 
-        CloudModelDocument document = CloudModelSerializer.CreateDocument("test", modelDto);
+        CloudModelDocument document = CloudModelSerializer.CreateDocument("/models/test.model", modelDto);
 
-        Assert.Equal(CloudModelSerializer.GetContentHash(modelDto), document.ContentHash);
+        Assert.Equal(CloudModelSerializer.GetStructureHash(modelDto), document.ContentHash);
     }
 
-    // The mark of the user's edits since the last sync is each device's own: it changes no
-    // hash, a model without it (saved before the mark existed) hashes as it did before, and it
-    // does not travel to the cloud.
+    // What a device and the cloud last had in common is each device's own: it does not travel
+    // to the cloud, and a model that was never synced is saved without it.
     [Fact]
-    public void GetContentHash_ShouldLeaveOutTheUserEditsMark()
+    public void CreateDocument_ShouldLeaveOutTheSyncMark()
     {
-        ModelDto model = Model([Node("App"), Node("App.Core", parent: "App")]);
+        ModelDto model = Model([Node("App")]);
+        ModelDto synced = model with { CloudSync = new CloudSyncMark("account", "hash", "version", "rules", "layout") };
 
-        string hash = CloudModelSerializer.GetContentHash(model);
+        CloudModelDocument document = CloudModelSerializer.CreateDocument("/models/sample.model", synced);
 
-        Assert.Equal(hash, CloudModelSerializer.GetContentHash(model with { HasUserEdits = true }));
-        Assert.Equal(hash, CloudModelSerializer.GetContentHash(model with { HasUserEdits = false }));
-        Assert.DoesNotContain("HasUserEdits", System.Text.Json.JsonSerializer.Serialize(model));
-    }
-
-    [Fact]
-    public void CreateDocument_ShouldLeaveOutTheUserEditsMark()
-    {
-        ModelDto model = Model([Node("App")]) with { HasUserEdits = true };
-
-        CloudModelDocument document = CloudModelSerializer.CreateDocument("/models/sample.model", model);
-
-        Assert.Null(AssertOk(CloudModelSerializer.ReadModel(document)).HasUserEdits);
+        Assert.Null(AssertOk(CloudModelSerializer.ReadModel(document)).CloudSync);
+        Assert.DoesNotContain("CloudSync", System.Text.Json.JsonSerializer.Serialize(model));
     }
 
     // The structure is what a parse makes: the same for the same source, whatever was laid out
@@ -150,10 +96,6 @@ public class CloudModelSerializerTests
             CloudModelSerializer.GetStructureHash(model),
             CloudModelSerializer.GetStructureHash(laidOutOtherwise)
         );
-        Assert.NotEqual(
-            CloudModelSerializer.GetContentHash(model),
-            CloudModelSerializer.GetContentHash(laidOutOtherwise)
-        );
     }
 
     [Fact]
@@ -175,6 +117,20 @@ public class CloudModelSerializerTests
         Assert.NotEqual(hash, CloudModelSerializer.GetStructureHash(moreNodes));
         Assert.NotEqual(hash, CloudModelSerializer.GetStructureHash(otherLine));
         Assert.NotEqual(hash, CloudModelSerializer.GetStructureHash(moreLinks));
+    }
+
+    // A note or a drawn link is the user's, sent with the layout: counted as structure, an
+    // edit on one device was a new snapshot, taken by every device that shows the model
+    [Fact]
+    public void GetStructureHash_ShouldBeTheSame_WhateverTheUserDrew()
+    {
+        ModelDto model = Model([Node("App"), Node("App.Core", parent: "App")]);
+        ModelDto withNote = Model(
+            [.. model.Nodes, Node("App.Note 1", parent: "App") with { IsManual = true }],
+            [new LinkDto("App.Note 1", "App.Core", "None") { IsManual = true }]
+        );
+
+        Assert.Equal(CloudModelSerializer.GetStructureHash(model), CloudModelSerializer.GetStructureHash(withNote));
     }
 
     static ModelDto Model(IReadOnlyList<NodeDto> nodes, IReadOnlyList<LinkDto>? links = null) =>

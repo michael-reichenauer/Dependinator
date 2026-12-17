@@ -99,6 +99,109 @@ public sealed class BlobCloudModelStoreTests : IClassFixture<AzuriteFixture>
     }
 
     [Fact]
+    public async Task PutUserPartAsync_ShouldStoreTheFirstPart_AndListItsVersion()
+    {
+        (BlobCloudModelStore sut, CloudUserInfo user, CloudModelDocument document) = await StoreWithModelAsync();
+
+        CloudUserPart none = await sut.GetUserPartAsync(user, document.ModelKey, CancellationToken.None);
+        CloudUserPartResult result = await sut.PutUserPartAsync(
+            user,
+            document.ModelKey,
+            new CloudUserPartUpdate(document.NormalizedPath, CloudUserPart.NoVersion, "rules 1", "layout 1", "main"),
+            CancellationToken.None
+        );
+        CloudUserPart stored = await sut.GetUserPartAsync(user, document.ModelKey, CancellationToken.None);
+        IReadOnlyList<CloudModelMetadata> models = await sut.ListAsync(user, CancellationToken.None);
+
+        Assert.False(none.Exists);
+        Assert.True(result.IsStored);
+        Assert.True(stored.Exists);
+        Assert.Equal(result.Current, stored);
+        Assert.Equal(("rules 1", "layout 1", "main"), (stored.Rules, stored.Layout, stored.Branch));
+        CloudModelMetadata model = Assert.Single(models);
+        Assert.Equal(stored.Version, model.UserPartVersion);
+    }
+
+    [Fact]
+    public async Task PutUserPartAsync_ShouldStoreOverTheVersionItWasMadeFrom_AndNotOverAnother()
+    {
+        (BlobCloudModelStore sut, CloudUserInfo user, CloudModelDocument document) = await StoreWithModelAsync();
+        CloudUserPartUpdate Update(string baseVersion, string text) =>
+            new(document.NormalizedPath, baseVersion, text, text);
+        CloudUserPartResult first = await sut.PutUserPartAsync(
+            user,
+            document.ModelKey,
+            Update(CloudUserPart.NoVersion, "1"),
+            CancellationToken.None
+        );
+
+        CloudUserPartResult second = await sut.PutUserPartAsync(
+            user,
+            document.ModelKey,
+            Update(first.Current.Version, "2"),
+            CancellationToken.None
+        );
+        CloudUserPartResult fromOldVersion = await sut.PutUserPartAsync(
+            user,
+            document.ModelKey,
+            Update(first.Current.Version, "3"),
+            CancellationToken.None
+        );
+        CloudUserPartResult asFirstAgain = await sut.PutUserPartAsync(
+            user,
+            document.ModelKey,
+            Update(CloudUserPart.NoVersion, "4"),
+            CancellationToken.None
+        );
+
+        Assert.True(second.IsStored);
+        Assert.NotEqual(first.Current.Version, second.Current.Version);
+        Assert.False(fromOldVersion.IsStored);
+        Assert.Equal(second.Current, fromOldVersion.Current);
+        Assert.False(asFirstAgain.IsStored);
+        Assert.Equal("2", asFirstAgain.Current.Rules);
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ShouldRemoveTheUserPartToo()
+    {
+        (BlobCloudModelStore sut, CloudUserInfo user, CloudModelDocument document) = await StoreWithModelAsync();
+        await sut.PutUserPartAsync(
+            user,
+            document.ModelKey,
+            new CloudUserPartUpdate(document.NormalizedPath, CloudUserPart.NoVersion, "rules", "layout"),
+            CancellationToken.None
+        );
+
+        await sut.DeleteAsync(user, document.ModelKey, CancellationToken.None);
+
+        Assert.False((await sut.GetUserPartAsync(user, document.ModelKey, CancellationToken.None)).Exists);
+        Assert.Empty(await sut.ListAsync(user, CancellationToken.None));
+    }
+
+    async Task<(BlobCloudModelStore, CloudUserInfo, CloudModelDocument)> StoreWithModelAsync()
+    {
+        CloudSyncOptions options = new()
+        {
+            ContainerName = $"user-part-{Guid.NewGuid():N}",
+            MaxUserQuotaBytes = 1024 * 1024,
+            StorageConnectionString = azuriteFixture.ConnectionString,
+        };
+        BlobCloudModelStore sut = new(Options.Create(options));
+        CloudUserInfo user = new("user-1", "user@example.com");
+        CloudModelDocument document = new(
+            ModelKey: CloudModelPath.CreateKey("/models/test.model"),
+            NormalizedPath: "/models/test.model",
+            UpdatedUtc: DateTimeOffset.UtcNow,
+            ContentHash: "hash",
+            CompressedSizeBytes: 4,
+            CompressedContentBase64: Convert.ToBase64String([1, 2, 3, 4])
+        );
+        await sut.PutAsync(user, document, CancellationToken.None);
+        return (sut, user, document);
+    }
+
+    [Fact]
     public async Task GetAsync_ShouldReturnSameModel_ForDifferentProviderIdsWithSameEmail()
     {
         CloudSyncOptions options = new()

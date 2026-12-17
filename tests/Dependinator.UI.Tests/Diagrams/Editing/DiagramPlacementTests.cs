@@ -62,4 +62,16 @@ public class DiagramPlacementTests
         Assert.Equal("Zone 3", DiagramPlacement.UniqueShortName(model, "C", "Zone"));
         Assert.Equal("Zone", DiagramPlacement.UniqueShortName(model, "", "Zone"));
     }
+
+    // On two branches the first free name is the same one: a name with a random part is not
+    [Fact]
+    public void RandomShortName_ShouldDifferEachTime()
+    {
+        using var model = new ModelMgr(new StateMgr()).UseModel();
+
+        var names = Enumerable.Range(0, 20).Select(_ => DiagramPlacement.RandomShortName(model, "", "Zone")).ToList();
+
+        Assert.All(names, name => Assert.Matches("^Zone [0-9a-f]{6}$", name));
+        Assert.True(names.Distinct().Count() > 15);
+    }
 }

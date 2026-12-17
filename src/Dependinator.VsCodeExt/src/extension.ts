@@ -204,6 +204,40 @@ function isAutoRefreshRelevant(uri: vscode.Uri): boolean {
 }
 
 /**
+ * The roots of the git repos that the workspace folders are inside of (not the folders that are
+ * repo roots themselves): the nearest folder above each that has a `.git`.
+ */
+async function repoRootsAboveWorkspace(): Promise<vscode.Uri[]> {
+    const roots = new Map<string, vscode.Uri>();
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        let current = folder.uri;
+        let isWorkspaceFolder = true;
+        for (;;) {
+            if (await exists(vscode.Uri.joinPath(current, ".git"))) {
+                if (!isWorkspaceFolder)
+                    roots.set(current.toString(), current);
+                break;
+            }
+            const parent = vscode.Uri.joinPath(current, "..");
+            if (parent.path === current.path)
+                break;
+            current = parent;
+            isWorkspaceFolder = false;
+        }
+    }
+    return [...roots.values()];
+}
+
+async function exists(uri: vscode.Uri): Promise<boolean> {
+    try {
+        await vscode.workspace.fs.stat(uri);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Watches workspace source files and, a few seconds after the last change, asks the webview UI
  * to refresh (same as the Refresh toolbar button), or, with auto refresh off, to show that the
  * source has changed. Switching auto refresh back on refreshes changes seen while it was off.
@@ -277,11 +311,76 @@ function registerAutoRefresh(panel: vscode.WebviewPanel): vscode.Disposable {
     watcher.onDidChange(uri => onFileEvent(uri, false));
     watcher.onDidDelete(uri => onFileEvent(uri, true));
 
+    // The files of a diagram that is shared through the repo (its layout and rules): a pull, a
+    // branch switch or a teammate's commit changes them, and the UI then brings the diagram in
+    // line, whether automatic refresh is on or not (it is no parse). The UI's own writes come
+    // back here too; it sees that they say nothing new.
+    const modelFilesWatcher = vscode.workspace.createFileSystemWatcher("**/.dependinator/*.{rules,layout}");
+    let modelFilesTimer: ReturnType<typeof setTimeout> | undefined;
+    const onModelFilesEvent = (): void => {
+        if (modelFilesTimer)
+            clearTimeout(modelFilesTimer);
+        // A checkout writes the files one after the other
+        modelFilesTimer = setTimeout(() => {
+            modelFilesTimer = undefined;
+            panel.webview.postMessage({ type: "ui/modelFilesChanged", message: "" });
+        }, 500);
+    };
+    const modelFilesWatchers = [modelFilesWatcher];
+    const watchModelFiles = (filesWatcher: vscode.FileSystemWatcher): void => {
+        filesWatcher.onDidCreate(onModelFilesEvent);
+        filesWatcher.onDidChange(onModelFilesEvent);
+        filesWatcher.onDidDelete(onModelFilesEvent);
+    };
+    watchModelFiles(modelFilesWatcher);
+
+    // The branch that is checked out: a switch that changes neither the code nor the diagram's
+    // files is seen by no other watcher, and the device sync asks which branch its edits are
+    // of. Git replaces .git/HEAD on a checkout. (A worktree's HEAD is outside the folder: there
+    // the sync notices at its next check.)
+    let headTimer: ReturnType<typeof setTimeout> | undefined;
+    const onHeadEvent = (): void => {
+        if (headTimer)
+            clearTimeout(headTimer);
+        headTimer = setTimeout(() => {
+            headTimer = undefined;
+            panel.webview.postMessage({ type: "ui/repoHeadChanged", message: "" });
+        }, 500);
+    };
+    const watchHead = (folder: vscode.Uri): void => {
+        const headWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, ".git/HEAD"));
+        headWatcher.onDidCreate(onHeadEvent);
+        headWatcher.onDidChange(onHeadEvent);
+        modelFilesWatchers.push(headWatcher);
+    };
+    (vscode.workspace.workspaceFolders ?? []).forEach(folder => watchHead(folder.uri));
+    // The files are at the root of the repo, which can be above the folder that is open: the
+    // pattern above only sees files in the workspace folders.
+    let isDisposed = false;
+    void repoRootsAboveWorkspace().then(roots => {
+        if (isDisposed)
+            return;
+        for (const root of roots) {
+            const rootWatcher = vscode.workspace.createFileSystemWatcher(
+                new vscode.RelativePattern(root, ".dependinator/*.{rules,layout}")
+            );
+            modelFilesWatchers.push(rootWatcher);
+            watchModelFiles(rootWatcher);
+            watchHead(root);
+        }
+    });
+
     return new vscode.Disposable(() => {
         if (pendingTimer)
             clearTimeout(pendingTimer);
+        if (modelFilesTimer)
+            clearTimeout(modelFilesTimer);
+        if (headTimer)
+            clearTimeout(headTimer);
         configListener.dispose();
         watcher.dispose();
+        isDisposed = true;
+        modelFilesWatchers.forEach(filesWatcher => filesWatcher.dispose());
     });
 }
 

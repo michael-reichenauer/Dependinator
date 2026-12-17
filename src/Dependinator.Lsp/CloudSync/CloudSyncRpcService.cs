@@ -154,6 +154,22 @@ class CloudSyncRpcService : ICloudSyncRpcService
         return await httpClient.DeleteAsync(modelKey);
     }
 
+    public async Task<Result<CloudUserPart>> PullUserPartAsync(string modelKey)
+    {
+        if (RequireToken() is Error error)
+            return error;
+
+        return await httpClient.PullUserPartAsync(modelKey);
+    }
+
+    public async Task<Result<CloudUserPartResult>> PushUserPartAsync(string modelKey, CloudUserPartUpdate update)
+    {
+        if (RequireToken() is Error error)
+            return error;
+
+        return await httpClient.PushUserPartAsync(modelKey, update);
+    }
+
     Result RequireToken()
     {
         if (!context.IsEnabled)
