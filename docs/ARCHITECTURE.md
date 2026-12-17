@@ -257,7 +257,7 @@ release merges `dev` into `main`, raises the minor version on `dev`, and only th
 pushes both, deploys dependinator.com, and publishes the VS Code Marketplace and a GitHub release.
 
 Points to discuss: the full gate runs only when a preview or a release is made, so a `dev` that
-fails in Firefox, WebKit or cloud sync is found then rather than at the merge. The demo models and the demo gif are generated from the code and checked in,
+fails in Firefox, WebKit or cloud sync is found then rather than at the merge. The demo models and the demo animation are generated from the code and checked in,
 so they need regenerating when the parser or the UI changes visibly.
 
 ## 8. AI features view: how a feature asks an AI, and how an AI asks about the model

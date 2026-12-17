@@ -74,9 +74,10 @@ the project works. In 2027 start `CHANGES-2027.md` in the same format (ask the u
   hardcoded to `/workspaces/Dependinator`, the devcontainer path. In a cloud session (repo at
   `/home/user/Dependinator`) the dev host shows "Solution file not found" and `record-demo` waits
   for a model that never comes: `mkdir -p /workspaces && ln -sfn /home/user/Dependinator
-  /workspaces/Dependinator` first. The README images (`docs/images/hero.png`, `bicep.png`) can be
-  re-shot with a Playwright script that searches a node and steps the wheel zoom, saving a
-  screenshot per step to pick from (zoom drifts away from the pointer as containers open).
+  /workspaces/Dependinator` first. The README image (`docs/images/bicep.png`; the READMEs start with the
+  demo animation, `docs/images/demo.webp`, since Dec 17) can be re-shot with a Playwright script
+  that searches a node and steps the wheel zoom, saving a screenshot per step to pick from (zoom
+  drifts away from the pointer as containers open).
 - In GitHub Codespaces a 2-core/8 GB machine is too small for `./scripts/e2e` (Nov 19): when
   available memory falls under ~1 GB the Codespaces host sends SIGTERM to processes in the
   container (seen with `strace`: `si_pid=0`, no kernel OOM kill), so the app logs "Application is

@@ -82,14 +82,11 @@ Notes:
   submenu (`menu-view`): open the hamburger, then hover. Clicking `menu-view` directly times out.
 - **Theme:** `page.emulateMedia({ colorScheme: 'dark' })` switches the app (default theme System)
   without the menu.
-- **README images:** `docs/images/hero.png` and `bicep.png` are 1600x1000 captures
-  (`playwright-cli resize 1600 1000`):
-  - hero: wheel-zoom into the solution until the projects open as containers (all at the same
-    zoom, a default-size one such as Dependinator.Mcp at about 205 px), framed so Roslyn, Mcp,
-    Wasm, UI, Core and Shared show. That needs more room than 1600x1000: shoot a 1760x1100
-    viewport at device scale 2 and scale the image down to 1600x1000;
-  - bicep: Models menu › webshop.bicep, search "networking", then zoom into the module to one step
-    before vnet opens, so all resources stay icons.
+- **README images:** both READMEs start with the demo animation (`docs/images/demo.webp`,
+  `./scripts/record-demo`). `docs/images/bicep.png` is a 900x780 crop of a 1000x625 viewport at
+  device scale 1.6, shown at 60% width: `/?m=demo-bicep`, search "appService"
+  (`rgApps.appService`), four wheel notches out, `.dep-toolbar-card` hidden, cropped around the
+  resources so the picture stays light (no toolbar, moderate icons).
 
 ## 3. Run the e2e test suite
 

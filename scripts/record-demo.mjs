@@ -1,5 +1,5 @@
-// Records the animated demo gif used by the VS Code extension README
-// (src/Dependinator.VsCodeExt/resources/demo.gif).
+// Records the animated demo (an animated WebP) at the top of the READMEs
+// (docs/images/demo.webp).
 //
 // The scripted scenario (adjust the steps in run() below to change the demo):
 //   1. Overview of the Dependinator.slnx model (fit to screen).
@@ -16,14 +16,14 @@
 //
 // Run via ./scripts/record-demo (repo root), which starts the app if needed and sets
 // NODE_PATH so the globally installed playwright (bundled with @playwright/cli
-// in the devcontainer) is resolvable. Requires ffmpeg.
+// in the devcontainer) is resolvable. Requires ffmpeg and img2webp (apt install webp).
 //
 // The app must be running at http://localhost:5000 (override with DEMO_URL)
 // and must already have the Dependinator.slnx model loaded/parsed.
 
 import { createRequire } from "module";
 import { execFileSync } from "child_process";
-import { mkdtempSync, copyFileSync, statSync, rmSync } from "fs";
+import { mkdtempSync, mkdirSync, readdirSync, copyFileSync, statSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -33,12 +33,14 @@ const { chromium } = require("playwright");
 
 const appUrl = process.env.DEMO_URL ?? "http://localhost:5000";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const outGif = process.argv[2] ?? join(repoRoot, "src/Dependinator.VsCodeExt/resources/demo.gif");
+const outFile = process.argv[2] ?? join(repoRoot, "docs/images/demo.webp");
 
-// Recorded at 1280x720, downscaled to the published 800x450 gif.
+// Recorded and published at 1280x720, so it stays sharp at the README's full width.
 const viewport = { width: 1280, height: 720 };
-const gifSize = "800:450";
-const gifFps = 10;
+const demoSize = process.env.DEMO_SIZE ?? "1280:720";
+const demoFps = 10;
+// Below about 70 the thin dependency lines start to break up.
+const webpQuality = 70;
 
 const searchText = "ModelService";
 const searchResultFullName = "Dependinator.UI.Modeling.ModelService";
@@ -52,7 +54,7 @@ const tooltipMemberName = "LoadAsync";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A fake cursor (classic pointer arrow) that follows the Playwright mouse, so
-// the gif shows what is being clicked (headless recordings have no cursor).
+// the demo shows what is being clicked (headless recordings have no cursor).
 async function installFakeCursor(page) {
     await page.evaluate(() => {
         const cursor = document.createElement("div");
@@ -227,7 +229,7 @@ async function run() {
     await installFakeCursor(page);
     await page.mouse.move(640, 500);
 
-    // Pre-roll (before the gif's first frame): navigate once into the model and
+    // Pre-roll (before the demo's first frame): navigate once into the model and
     // back. Fit to Screen only gives the nice opened-containers overview when
     // invoked while zoomed in (CanvasService.PanZoomToFit clamps maxZoom to the
     // current zoom), so navigate deep to a node first and wait until that
@@ -386,24 +388,39 @@ async function run() {
 
     const trimStart = Math.max(0, (sceneStart - videoStart) / 1000 - 0.2);
     const duration = (sceneEnd - sceneStart) / 1000;
-    console.log(`Converting video to gif (start ${trimStart.toFixed(1)}s, ${duration.toFixed(1)}s) ...`);
+    console.log(`Converting video to WebP (start ${trimStart.toFixed(1)}s, ${duration.toFixed(1)}s) ...`);
 
-    const gifTmp = join(workDir, "demo.gif");
+    // An animated WebP is shown like a gif by GitHub and the Marketplace, in full colour and at
+    // less than half the size (a 128 colour gif of this demo at 800x450 was 10.8 MB).
+    // img2webp builds it from the frames, not ffmpeg's libwebp_anim: that one cannot set key
+    // frames, and without them the lossy differences between frames add up to faint coloured
+    // blotches on the background after some 20 seconds.
+    const framesDir = join(workDir, "frames");
+    mkdirSync(framesDir);
     execFileSync("ffmpeg", [
         "-y", "-v", "error",
         "-i", videoPath,
         "-ss", trimStart.toString(),
         "-t", duration.toString(),
-        "-vf",
-        `fps=${gifFps},scale=${gifSize}:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=5`,
-        "-loop", "0",
-        gifTmp,
+        "-vf", `fps=${demoFps},scale=${demoSize}:flags=lanczos`,
+        join(framesDir, "%05d.png"),
     ]);
+    const frames = readdirSync(framesDir).sort().map((name) => join(framesDir, name));
+    const webpTmp = join(workDir, "demo.webp");
+    execFileSync("img2webp", [
+        "-loop", "0",
+        "-sharp_yuv", // keeps the thin grey lines grey
+        "-lossy", "-q", webpQuality.toString(), "-m", "4",
+        "-kmin", "15", "-kmax", "30",
+        "-d", Math.round(1000 / demoFps).toString(),
+        ...frames,
+        "-o", webpTmp,
+    ], { stdio: "ignore" });
 
-    copyFileSync(gifTmp, outGif);
+    copyFileSync(webpTmp, outFile);
     rmSync(workDir, { recursive: true, force: true });
-    const sizeMb = (statSync(outGif).size / 1024 / 1024).toFixed(1);
-    console.log(`Wrote ${outGif} (${sizeMb} MB)`);
+    const sizeMb = (statSync(outFile).size / 1024 / 1024).toFixed(1);
+    console.log(`Wrote ${outFile} (${sizeMb} MB)`);
 }
 
 await run();
