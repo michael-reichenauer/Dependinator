@@ -135,8 +135,8 @@ ones sketched by hand, but does not parse code itself.
 Dependinator is in **beta**. The core works end to end, but expect rough edges
 and the occasional breaking change between versions. Today it supports C#
 solutions (`.sln` or `.slnx` files with C# projects), Azure Bicep deployments (`.bicep`
-files with their local modules, drawn with Azure icons) and, as a first version,
-TypeScript and JavaScript projects; other languages are not parsed yet.
+files with their local modules, drawn with Azure icons) and TypeScript and
+JavaScript projects; other languages are not parsed yet.
 
 Feedback shapes what gets built next. Please
 [open an issue](https://github.com/michael-reichenauer/Dependinator/issues/new/choose)
