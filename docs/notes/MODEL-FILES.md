@@ -358,6 +358,42 @@ The cloud keeps a model as two parts, and the app syncs them differently (how an
   the first sync of a diagram the user shares (`isFirstOfShared`: the first parse on a
   device whose saved model is gone comes before it).
 
+## Devices that never came to rest (Dec 17 2026)
+
+Michael's first try on two devices after release v0.100.504500: "Updated this model with
+changes from another device" on both, again and again, a slow UI, and edits that got lost.
+
+- **Cause: a derived, device-dependent value in the user's part.** A namespace shown as its
+  assembly (`PassThroughService`) had its container transform fitted at every load (the
+  flags are not saved, so every load is "new"). The fit goes by Settings › Layout density,
+  which is each device's own. For a container the user arranged, zoom and offset are in its
+  `in` line: a compact and a balanced device each wrote its own zoom after every load, sent
+  it, and made the other load the model again, for ever. A shared diagram's files got the
+  same rewrite at each edit (three `in` lines changed for one alias). Now the transform of a
+  container the user arranged is kept (`NormalizeChainTransforms`), whatever it is, also the
+  zoom a new container starts with. It is fitted only at the end of a refresh
+  (`isCodeChanged`), when the code made the namespace the only one of its assembly: its zoom
+  was made for the small box it had. That fit is by the device's density too, but it happens
+  once per change of the code, and the later edit wins. A zoom of 0 or less from a file is
+  left out (`LayoutFile.ApplyPlaces`) and fitted.
+- **The rule:** nothing that a device derives by its own settings (density, view, folding)
+  may end up in the texts of `ModelFiles`, or the devices send it to each other for ever.
+  `CloudSyncOfModelsTests.AssertAtRestAsync` is the check; a new derived value needs a
+  case there with two devices that differ in the setting.
+- How it was found, for the next time: two devices in the unit harness and in the real app
+  were at rest with equal settings. The real app with this repo's shared files and an edit
+  stored through the API (`SignedInUiTests` style, the user's part logged at each version)
+  showed the `in` lines change by a constant factor 1.24 = 0.62 / 0.5, the compact and
+  balanced coverage.
+- **The browser tests' host has its own folder** (`.dependinator-e2e/`, `Build.IsTestMode`,
+  gitignored): the repo's own `workspace.*` files (committed Dec 17) made the workspace
+  model of the tests a shared diagram, with the "Your team shares this diagram" question
+  over the page (dev's e2e was red from that commit on).
+- Seen and left: a device that only shows a model says "Updated this model with changes from
+  another device" at its first sync, when it takes the snapshot, though nothing changed for
+  the user. In the "Your team shares this diagram" question, a workspace model whose
+  sources the user only chose counts as "arranged another way".
+
 ## What is left, and what Michael decided about it (Dec 16 2026)
 
 Michael went through the open list on Dec 16.

@@ -378,3 +378,6 @@ healthchecksdb
 /.cache/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+# The shared diagram files the browser tests write (the test host's folder for them)
+.dependinator-e2e/
