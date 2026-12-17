@@ -9,6 +9,8 @@ with the next official release.
 
 ## [Unreleased]
 
+## [v0.100.504500] - 2026-12-17
+
 ### New
 
 - **Share Diagram in the Repo …** keeps a diagram's layout and rules as two text files in `.dependinator/` at the repo root, so a team shares one diagram through git: the files are written with every edit and read again after a pull or a branch switch, they are made to merge without conflicts, and a diagram can be kept personal instead
