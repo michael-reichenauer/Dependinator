@@ -179,6 +179,48 @@ public class PassThroughServiceTests
         Assert.True(GetNode(model, $"{Assembly}.Dependinator.Core").IsChildrenLayoutRequired); // Foo has no place yet
     }
 
+    // The flags are not saved, so every load marks the chain anew. The zoom of a container the
+    // user arranged is part of what the user set, and a fit goes by the device's layout
+    // density: fitted at each load, two devices with different densities sent each other
+    // their own zoom for ever.
+    [Fact]
+    public void UpdatePassThroughFlags_ShouldKeepTheZoom_OfAContainerTheUserArranged()
+    {
+        using var model = NewModel();
+        AddNode(model, Assembly, NodeType.Assembly);
+        AddNode(model, $"{Assembly}.Dependinator.Core.Foo", NodeType.Type);
+        AddNode(model, $"{Assembly}.Dependinator.Core.Bar", NodeType.Type);
+        GetNode(model, Assembly).Boundary = new(0, 0, 180, 180);
+        GetNode(model, $"{Assembly}.Dependinator.Core.Foo").Boundary = new(80, 80, 100, 100);
+        GetNode(model, $"{Assembly}.Dependinator.Core.Bar").Boundary = new(400, 300, 100, 100);
+        var core = GetNode(model, $"{Assembly}.Dependinator.Core");
+        core.IsChildrenLayoutCustomized = true;
+        core.ContainerZoom = 0.2;
+        core.ContainerOffset = new(12, 34);
+
+        PassThroughService.UpdatePassThroughFlags(model);
+
+        Assert.True(core.IsPassThrough);
+        Assert.Equal((0.2, new Dependinator.UI.Shared.Types.Pos(12, 34)), (core.ContainerZoom, core.ContainerOffset));
+        Assert.Equal(1, GetNode(model, Assembly).ContainerZoom);
+    }
+
+    [Fact]
+    public void UpdatePassThroughFlags_ShouldFitTheZoom_OfAContainerTheLayoutArranged()
+    {
+        using var model = NewModel();
+        AddNode(model, Assembly, NodeType.Assembly);
+        AddNode(model, $"{Assembly}.Dependinator.Core.Foo", NodeType.Type);
+        GetNode(model, Assembly).Boundary = new(0, 0, 180, 180);
+        GetNode(model, $"{Assembly}.Dependinator.Core.Foo").Boundary = new(80, 80, 100, 100);
+        var core = GetNode(model, $"{Assembly}.Dependinator.Core");
+        core.ContainerZoom = 0.2;
+
+        PassThroughService.UpdatePassThroughFlags(model);
+
+        Assert.NotEqual(0.2, core.ContainerZoom);
+    }
+
     static IModel NewModel()
     {
         var model = new ModelMgr(new StateMgr()).UseModel();

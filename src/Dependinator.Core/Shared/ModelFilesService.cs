@@ -40,7 +40,10 @@ interface IModelFilesService
 [Singleton]
 class ModelFilesService(WorkspaceFileService workspaceFileService) : IModelFilesService
 {
-    public const string FolderName = ".dependinator";
+    // The browser tests run the app on this repo (DEPENDINATOR_E2E), whose own shared diagrams
+    // are in `.dependinator/`: there the app uses a folder of its own, so a test never meets
+    // (or changes) a diagram the team shares for real.
+    public static string FolderName => Build.IsTestMode ? ".dependinator-e2e" : ".dependinator";
     const string RulesExtension = ".rules";
     const string LayoutExtension = ".layout";
     const string AttributesFileName = ".gitattributes";

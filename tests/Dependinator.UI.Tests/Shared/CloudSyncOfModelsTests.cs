@@ -24,6 +24,9 @@ public class CloudSyncOfModelsTests
     const string Service = $"{Assembly}.Core.Service";
     const string Store = $"{Assembly}.Core.Store";
     const string Api = $"{Assembly}.Api";
+    const string Lib = "Lib*dll";
+    const string LibNamespace = $"{Lib}.Lib";
+    const string Parser = $"{LibNamespace}.Parser";
 
     static readonly IReadOnlyList<Item> Items =
     [
@@ -34,6 +37,11 @@ public class CloudSyncOfModelsTests
         new(new ParsedNode(Service, new() { Type = NodeType.ClassType, Parent = Core }), null),
         new(new ParsedNode(Store, new() { Type = NodeType.ClassType, Parent = Core }), null),
         new(new ParsedNode($"{Api}.Controller", new() { Type = NodeType.ClassType, Parent = Api }), null),
+        // A namespace named as its assembly is shown as the assembly itself (PassThroughService)
+        new(new ParsedNode(Lib, new() { Type = NodeType.Assembly, Parent = "App*sln" }), null),
+        new(new ParsedNode(LibNamespace, new() { Type = NodeType.Namespace, Parent = Lib }), null),
+        new(new ParsedNode(Parser, new() { Type = NodeType.ClassType, Parent = LibNamespace }), null),
+        new(new ParsedNode($"{LibNamespace}.Reader", new() { Type = NodeType.ClassType, Parent = LibNamespace }), null),
     ];
 
     [Fact]
@@ -129,6 +137,30 @@ public class CloudSyncOfModelsTests
         Assert.Equal(("The service", "The API"), (second.AliasOf(Service), second.AliasOf(Api)));
         Assert.Equal(1, cloud.SnapshotPushes);
         await AssertAtRestAsync(cloud, first, second);
+    }
+
+    // The zoom inside a container the user arranged is part of what the user set. A load fitted
+    // it anew for a namespace that is shown as its assembly, by the device's own layout
+    // density (Settings): a compact and a balanced device each sent the other its own zoom
+    // after every sync, and both loaded the model again and again. (The density is a static of
+    // the whole test run, so here the zoom is one no fit gives.)
+    [Fact]
+    public async Task Sync_ShouldKeepTheZoomTheUserSet_InANamespaceShownAsItsAssembly()
+    {
+        FakeCloud cloud = new(Path);
+        Device vsCode = await Device.ParsedAsync(cloud);
+        vsCode.Move(Parser, new Rect(400, 300, 120, 80));
+        vsCode.ZoomInside(LibNamespace, 0.3);
+        AssertOk(await vsCode.Sync.SyncNowAsync());
+
+        Device browser = await Device.OpenedFromCloudAsync(cloud);
+        AssertOk(await browser.Sync.SyncNowAsync());
+        AssertOk(await vsCode.Sync.SyncNowAsync());
+
+        Assert.Equal(0.3, browser.NodeOf(LibNamespace).ContainerZoom, 5);
+        Assert.Equal(0.3, vsCode.NodeOf(LibNamespace).ContainerZoom, 5);
+        Assert.Equal(1, cloud.UserPartPushes);
+        await AssertAtRestAsync(cloud, vsCode, browser);
     }
 
     // Nothing more is sent, taken or changed once every device has synced: a model whose texts
@@ -247,6 +279,13 @@ public class CloudSyncOfModelsTests
         public void SetAlias(string name, string alias)
         {
             modelMgr.WithModel(m => m.Nodes[NodeId.FromName(name)].SetAlias(alias));
+            ModelService.TriggerSave();
+        }
+
+        // The user zooms inside a container
+        public void ZoomInside(string name, double zoom)
+        {
+            modelMgr.WithModel(m => m.Nodes[NodeId.FromName(name)].ContainerZoom = zoom);
             ModelService.TriggerSave();
         }
 

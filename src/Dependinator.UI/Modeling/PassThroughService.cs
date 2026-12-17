@@ -114,7 +114,15 @@ static class PassThroughService
             node.ContainerOffset = Pos.None;
         }
 
-        NodeLayout.FitContainerTransform(chain[^1]);
+        // A container the user arranged keeps the transform it has: it is part of what the user
+        // set (shared in the repo's files and synced between devices), and this runs at every
+        // load of a model, since the flags are not saved. A fit depends on the device's layout
+        // density, so two devices with different densities each wrote their own zoom into the
+        // user's part after every load, and sent it to the other for ever.
+        var deepest = chain[^1];
+        if (deepest.IsChildrenLayoutCustomized && deepest.ContainerZoom != Models.Node.DefaultContainerZoom)
+            return;
+        NodeLayout.FitContainerTransform(deepest);
     }
 
     // E.g. "Dependinator.Core (dll)" => ["Dependinator", "Core"]
