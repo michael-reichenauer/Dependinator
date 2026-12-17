@@ -9,6 +9,17 @@ with the next official release.
 
 ## [Unreleased]
 
+### New
+
+- **Share Diagram in the Repo …** keeps a diagram's layout and rules as two text files in `.dependinator/` at the repo root, so a team shares one diagram through git: the files are written with every edit and read again after a pull or a branch switch, they are made to merge without conflicts, and a diagram can be kept personal instead
+- Code that is moved or renamed now keeps its look after a refresh: the alias, colors, icon, hidden or dimmed state and arrangement go to the node the code is now, and rules, allowed dependencies, accepted cycles, line labels, bends, notes and zones follow it
+- **Take Its Own Diagram …** in the node menu of a source in the model of the whole workspace arranges that source as in its own model again; a source that is new there also brings the rules about its own code, and its diagram as shared in the repo
+
+### Changed
+
+- Cloud sync no longer asks about conflicts: rules and layout edited on two devices are merged, and the parsed code comes from the device that parses it (VS Code), which the browser app shows with the branch and commit it is of in the sync menu
+- With a diagram shared in the repo, edits made on another device for another branch wait in VS Code until that branch is checked out, or until **Take them here** in the sync menu
+
 ## [v0.99.494598] - 2026-12-10
 
 ### New
