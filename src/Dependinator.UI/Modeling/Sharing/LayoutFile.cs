@@ -403,7 +403,9 @@ static class LayoutFile
             {
                 IsChildrenLayoutCustomized = true,
                 IsChildrenLayoutRequired = node.IsChildrenLayoutRequired || isPlaceLost,
-                Zoom = json.Number("zoom"),
+                // A zoom that is none (a hand-edited or badly merged line) is left out: the
+                // container then has the zoom a new one starts with
+                Zoom = json.Number("zoom") is > 0 and var zoom ? zoom : null,
                 Offset = json["offset"].Numbers() is { Count: 2 } offset ? new Pos(offset[0], offset[1]) : null,
             };
         }

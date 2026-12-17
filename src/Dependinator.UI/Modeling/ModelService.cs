@@ -622,7 +622,7 @@ class ModelService : IModelService, IDisposable
                 LineVisibility.Update(model);
                 model.BumpVisibilityVersion();
             }
-            PassThroughService.UpdatePassThroughFlags(model);
+            PassThroughService.UpdatePassThroughFlags(model, isCodeChanged: true);
         }
         MarkParsed(isAllParsed: changedKinds is null || !ModelPaths.IsWorkspace(path));
 

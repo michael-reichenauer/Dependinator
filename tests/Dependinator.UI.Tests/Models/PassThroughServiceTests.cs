@@ -205,6 +205,78 @@ public class PassThroughServiceTests
         Assert.Equal(1, GetNode(model, Assembly).ContainerZoom);
     }
 
+    // The zoom a new container starts with is no sign that there is nothing to keep: a line of
+    // the layout file without a zoom says that the container has that one.
+    [Fact]
+    public void UpdatePassThroughFlags_ShouldKeepTheZoomANewContainerHas_OfAContainerTheUserArranged()
+    {
+        using var model = NewModel();
+        var core = ArrangedCore(model, ModelNode.DefaultContainerZoom);
+
+        PassThroughService.UpdatePassThroughFlags(model);
+
+        Assert.True(core.IsPassThrough);
+        Assert.Equal(ModelNode.DefaultContainerZoom, core.ContainerZoom);
+        Assert.Equal(Dependinator.UI.Shared.Types.Pos.None, core.ContainerOffset);
+    }
+
+    // A namespace that became the only one of its assembly by a change of the code has the zoom
+    // of the small box it had: it is fitted to the assembly's box, arranged by the user or not.
+    [Fact]
+    public void UpdatePassThroughFlags_ShouldFitTheZoom_OfAnArrangedContainerTheCodeMadePassThrough()
+    {
+        using var model = NewModel();
+        var core = ArrangedCore(model, 0.2);
+
+        PassThroughService.UpdatePassThroughFlags(model, isCodeChanged: true);
+
+        Assert.True(core.IsPassThrough);
+        Assert.NotEqual(0.2, core.ContainerZoom);
+    }
+
+    // Only a change of the code fits: the same call for nodes that were pass-through before
+    // leaves the zoom.
+    [Fact]
+    public void UpdatePassThroughFlags_ShouldKeepTheZoom_WhenTheCodeChangedElsewhere()
+    {
+        using var model = NewModel();
+        var core = ArrangedCore(model, 0.2);
+        PassThroughService.UpdatePassThroughFlags(model);
+
+        PassThroughService.UpdatePassThroughFlags(model, isCodeChanged: true);
+
+        Assert.Equal(0.2, core.ContainerZoom);
+    }
+
+    // A zoom of 0 (a hand-edited file) would divide by zero where the nodes are placed.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-0.5)]
+    [InlineData(double.NaN)]
+    public void UpdatePassThroughFlags_ShouldFitAZoomNoContainerCanHave(double zoom)
+    {
+        using var model = NewModel();
+        var core = ArrangedCore(model, zoom);
+
+        PassThroughService.UpdatePassThroughFlags(model);
+
+        Assert.True(core.ContainerZoom > 0);
+    }
+
+    static ModelNode ArrangedCore(IModel model, double zoom)
+    {
+        AddNode(model, Assembly, NodeType.Assembly);
+        AddNode(model, $"{Assembly}.Dependinator.Core.Foo", NodeType.Type);
+        AddNode(model, $"{Assembly}.Dependinator.Core.Bar", NodeType.Type);
+        GetNode(model, Assembly).Boundary = new(0, 0, 180, 180);
+        GetNode(model, $"{Assembly}.Dependinator.Core.Foo").Boundary = new(80, 80, 100, 100);
+        GetNode(model, $"{Assembly}.Dependinator.Core.Bar").Boundary = new(400, 300, 100, 100);
+        var core = GetNode(model, $"{Assembly}.Dependinator.Core");
+        core.IsChildrenLayoutCustomized = true;
+        core.ContainerZoom = zoom;
+        return core;
+    }
+
     [Fact]
     public void UpdatePassThroughFlags_ShouldFitTheZoom_OfAContainerTheLayoutArranged()
     {

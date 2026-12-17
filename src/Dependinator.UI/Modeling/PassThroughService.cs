@@ -13,7 +13,11 @@ namespace Dependinator.UI.Modeling;
 // is the sole child of the project, and of such a folder.
 static class PassThroughService
 {
-    public static void UpdatePassThroughFlags(IModel model)
+    // isCodeChanged: the nodes are as a parse of changed code left them (the end of a refresh),
+    // so a node that is pass-through now and was not before became one by a change of the code.
+    // In every other call (a model was loaded, a source's diagram was brought in) the flags are
+    // only worked out again, since they are not saved.
+    public static void UpdatePassThroughFlags(IModel model, bool isCodeChanged = false)
     {
         var previous = model.Nodes.Values.Where(n => n.IsPassThrough).ToHashSet();
 
@@ -24,14 +28,14 @@ static class PassThroughService
         {
             var chain = MarkPassThroughChain(moduleNode);
             if (chain.Count > 0 && !chain.All(previous.Contains))
-                NormalizeChainTransforms(moduleNode, chain);
+                NormalizeChainTransforms(moduleNode, chain, isCodeChanged);
         }
 
         foreach (var projectNode in model.Nodes.Values.Where(IsFolderProjectNode))
         {
             var chain = MarkFolderChain(projectNode);
             if (!chain.All(previous.Contains))
-                NormalizeChainTransforms(projectNode, chain);
+                NormalizeChainTransforms(projectNode, chain, isCodeChanged);
         }
 
         // Nodes that reverted to normal rendering have a container transform fitted to the large
@@ -106,7 +110,7 @@ static class PassThroughService
     // the derived pass-through boundaries, so reset them to identity to keep the effective
     // boundary at the module's own size; then fit the deepest node's transform, which is what
     // actually positions the visible content.
-    static void NormalizeChainTransforms(Models.Node moduleNode, IReadOnlyList<Models.Node> chain)
+    static void NormalizeChainTransforms(Models.Node moduleNode, IReadOnlyList<Models.Node> chain, bool isCodeChanged)
     {
         foreach (var node in new[] { moduleNode }.Concat(chain.SkipLast(1)))
         {
@@ -114,15 +118,18 @@ static class PassThroughService
             node.ContainerOffset = Pos.None;
         }
 
-        // A container the user arranged keeps the transform it has: it is part of what the user
-        // set (shared in the repo's files and synced between devices), and this runs at every
-        // load of a model, since the flags are not saved. A fit depends on the device's layout
-        // density, so two devices with different densities each wrote their own zoom into the
-        // user's part after every load, and sent it to the other for ever.
+        // A container the user arranged keeps the transform it has, also when that is the one a
+        // new container starts with: it is part of what the user set (shared in the repo's files
+        // and synced between devices), and this runs at every load of a model, since the flags
+        // are not saved. A fit depends on the device's layout density, so two devices with
+        // different densities each wrote their own zoom into the user's part after every load,
+        // and sent it to the other for ever. Only when the code changed is the transform one made
+        // for the small box the node had before, and fitted once (the later edit wins between
+        // devices). A zoom that no container can have (a hand-edited file) is fitted as well.
         var deepest = chain[^1];
-        if (deepest.IsChildrenLayoutCustomized && deepest.ContainerZoom != Models.Node.DefaultContainerZoom)
-            return;
-        NodeLayout.FitContainerTransform(deepest);
+        var isKept = deepest.IsChildrenLayoutCustomized && !isCodeChanged && deepest.ContainerZoom > 0;
+        if (!isKept)
+            NodeLayout.FitContainerTransform(deepest);
     }
 
     // E.g. "Dependinator.Core (dll)" => ["Dependinator", "Core"]

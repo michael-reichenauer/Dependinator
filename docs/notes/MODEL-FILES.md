@@ -370,7 +370,12 @@ changes from another device" on both, again and again, a slow UI, and edits that
   `in` line: a compact and a balanced device each wrote its own zoom after every load, sent
   it, and made the other load the model again, for ever. A shared diagram's files got the
   same rewrite at each edit (three `in` lines changed for one alias). Now the transform of a
-  container the user arranged is kept at load (`NormalizeChainTransforms`).
+  container the user arranged is kept (`NormalizeChainTransforms`), whatever it is, also the
+  zoom a new container starts with. It is fitted only at the end of a refresh
+  (`isCodeChanged`), when the code made the namespace the only one of its assembly: its zoom
+  was made for the small box it had. That fit is by the device's density too, but it happens
+  once per change of the code, and the later edit wins. A zoom of 0 or less from a file is
+  left out (`LayoutFile.ApplyPlaces`) and fitted.
 - **The rule:** nothing that a device derives by its own settings (density, view, folding)
   may end up in the texts of `ModelFiles`, or the devices send it to each other for ever.
   `CloudSyncOfModelsTests.AssertAtRestAsync` is the check; a new derived value needs a
