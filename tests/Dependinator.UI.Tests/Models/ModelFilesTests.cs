@@ -307,6 +307,22 @@ public class ModelFilesTests
         Assert.Equal(files, again);
     }
 
+    // A zoom of 0 would divide by zero where the nodes are placed.
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-0.5")]
+    public void ApplyTo_ShouldLeaveOutAZoomNoContainerCanHave(string zoom)
+    {
+        var files = new ModelFiles(
+            "",
+            """{"in":"App","zoom":ZOOM,"nodes":{"App.Core":[5,6,70,80]}}""".Replace("ZOOM", zoom)
+        );
+
+        var applied = files.ApplyTo(Parsed());
+
+        Assert.True(applied.Nodes.Single(n => n.Name == "App") is { IsChildrenLayoutCustomized: true, Zoom: null });
+    }
+
     [Fact]
     public void Read_ShouldTakeAValueOfTheWrongTypeAsNotSet()
     {

@@ -7,7 +7,8 @@ using Xunit.Abstractions;
 namespace Dependinator.E2E.Tests.Ui;
 
 // A diagram shared through its repo (docs/notes/MODEL-FILES.md): its layout and rules are two
-// files in `.dependinator/` at the repo root, written with the user's edits and read again when
+// files in `.dependinator/` at the repo root (`.dependinator-e2e/` in the test host, so the
+// repo's own shared diagrams are left alone), written with the user's edits and read again when
 // they change. Uses the example Bicep deployment (examples/bicep/webshop.bicep), whose repo is
 // this one (the Blazor Server host's workspace folder), and removes the files it wrote. No
 // other test opens that model: while the files are there, it is a shared diagram to them too.
@@ -18,7 +19,7 @@ public class ShareInRepoTests(ITestOutputHelper output) : E2ETestBase(output)
     [E2EFact]
     public async Task Share_ShouldWriteTheDiagramsFiles_AndFollowThemWhenTheyChange()
     {
-        var folder = Path.Combine(RepoRoot(), ".dependinator");
+        var folder = Path.Combine(RepoRoot(), ".dependinator-e2e");
         var hadFolder = Directory.Exists(folder);
         var layoutPath = Path.Combine(folder, $"{FilesName}.layout");
         var rulesPath = Path.Combine(folder, $"{FilesName}.rules");
@@ -37,7 +38,7 @@ public class ShareInRepoTests(ITestOutputHelper output) : E2ETestBase(output)
             ILocator shareItem = await App.OpenSubMenuItemAsync("menu-export", "menu-share-in-repo");
             await Expect(shareItem).ToContainTextAsync("Share Diagram in the Repo");
             await shareItem.ClickAsync();
-            await Expect(Page.GetByTestId("sharing-files")).ToContainTextAsync($".dependinator/{FilesName}.layout");
+            await Expect(Page.GetByTestId("sharing-files")).ToContainTextAsync($".dependinator-e2e/{FilesName}.layout");
             await Page.GetByTestId("sharing-share").ClickAsync();
             await Expect(Page.GetByTestId("sharing-title")).Not.ToBeVisibleAsync();
             await WaitForAsync(() => File.Exists(layoutPath) && File.Exists(rulesPath));
