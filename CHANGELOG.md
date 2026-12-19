@@ -9,6 +9,8 @@ with the next official release.
 
 ## [Unreleased]
 
+## [v0.101.507339] - 2026-12-19
+
 ### Fixed
 
 - Cloud sync between two devices with different **Layout density** settings no longer reloads the model again and again ("Updated this model with changes from another device" on both devices, a slow app and edits that got lost); a diagram shared in the repo no longer gets its layout file rewritten by it
